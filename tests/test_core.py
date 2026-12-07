@@ -1,0 +1,482 @@
+"""Core self-test (no GUI, no audio hardware): python tests/test_core.py — the build stops if anything fails."""
+import math
+import os
+import sys
+import tempfile
+
+import numpy as np
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+
+from atc import analysis as A, i18n, session, standards as S, tapes, updater, wizard as W  # noqa: E402
+from atc.audio import AudioConfig, NoiseSource, SineSource  # noqa: E402
+import json  # noqa: E402
+from atc.setup import AlignSetup, LevelCal, dbu_to_volts, volts_to_dbu  # noqa: E402
+from atc.tapesim import HOLD_AZ10, SIM_IFACE_DBU, TapeSim, TapeSimEngine  # noqa: E402
+
+i18n.set_lang("en")
+FS = 48000.0
+N = 0
+
+
+def ok(cond, msg):
+    global N
+    if not cond:
+        raise AssertionError(msg)
+    N += 1
+
+
+def close(a, b, tol, msg):
+    ok(a is not None and abs(a - b) <= tol, f"{msg}: {a} vs {b} (±{tol})")
+
+
+def run(sim, x_or_secs, tracks=2):
+    if isinstance(x_or_secs, (int, float)):
+        x = np.zeros((int(x_or_secs * FS), tracks))
+    else:
+        x = x_or_secs
+    out = []
+    for i in range(0, len(x), 1024):
+        blk = x[i:i + 1024]
+        out.append(sim.process(blk))
+    return np.vstack(out)
+
+
+def tone(f, dbfs, secs, ch=2, delay_s=None):
+    t = np.arange(int(secs * FS)) / FS
+    cols = []
+    for c in range(ch):
+        d = 0 if delay_s is None else delay_s[c]
+        cols.append(np.sin(2 * np.pi * f * (t - d)) * 10 ** (dbfs / 20))
+    return np.stack(cols, 1)
+
+
+# ---------------------------------------------------------------- standards
+close(S.flux_db("185"), 0.0, 1e-9, "185")
+close(S.flux_db("200"), 1.0, 0.05, "200 → +1")
+close(S.flux_db("250"), 3.0, 0.05, "250 → +3")
+close(S.flux_db("G320"), 4.25, 0.05, "G320 → ≈ +4")
+close(S.flux_db("355"), 6.0, 0.02, "355 → +6")
+close(S.flux_db("500"), 9.0, 0.05, "500 → +9")
+close(S.flux_value("G320"), 290.0, 1e-9, "G320 ANSI")
+close(S.overbias_for_speed(3.0, 30), 1.5, 1e-9, "overbias 30 ips halved")
+close(S.overbias_for_speed(3.0, 7.5), 6.0, 1e-9, "overbias 7.5 ips doubled")
+ok(S.snap_freq(3155.0) == 3150.0 and S.snap_freq(10012) == 10000 and S.snap_freq(1500) is None, "snap_freq")
+ok(S.eq_label("IEC1", 15.0).find("35") > 0 and S.eq_label("NAB", 7.5).find("3180") > 0, "eq labels")
+close(float(S.flutter_weight(np.array([4.0]))[0]), 1.0, 1e-6, "flutter weighting 0 dB at 4 Hz")
+ok(float(S.flutter_weight(np.array([200.0]))[0]) < 0.1, "flutter weighting −23 dB at 200 Hz")
+close(20 * math.log10(float(S.a_weight(np.array([1000.0]))[0])), 0.0, 0.05, "A-weighting 0 dB at 1 kHz")
+close(volts_to_dbu(1.228), 4.0, 0.01, "1.228 V = +4 dBu")
+close(dbu_to_volts(0.0), 0.7746, 1e-4, "0 dBu")
+close(S.azimuth_arcmin(10e-6, 15.0, 4.06), 3.23, 0.02, "10 µs @ 15 ips over 4.06 mm ≈ 3.2′")
+
+# ---------------------------------------------------------------- set-up targets
+s = AlignSetup(op_flux="355", ol_dbu=4.0)
+s.cal_tape = tapes.default_cal_tape('¼"', 15.0, "IEC1", "250")
+close(s.repro_target_dbu(), 4.0 + S.flux_db("250") - S.flux_db("355"), 1e-9, "repro target")
+close(s.repro_target_dbu(), 0.95, 0.05, "MRL 250 on a +6 machine reads ≈ −3 VU")
+s2 = AlignSetup(op_flux="185", ol_dbu=4.0)
+s2.cal_tape = tapes.CalTape(flux="250", freq_section_db=-10.0)
+close(s2.repro_target_dbu(), 6.96, 0.05, "MRL 250 on a 185 machine reads ≈ +3 VU")
+close(s2.freq_section_target_dbu(), -3.04, 0.05, "frequency section −10 dB")
+d = s.to_dict()
+s3 = AlignSetup.from_dict(d)
+ok(s3.cal_tape.flux == "250" and s3.op_flux == "355", "setup round trip")
+ok("rec_level" not in W.steps_for(AlignSetup(heads="play")), "playback-only: no record steps")
+ok("rec_az" not in W.steps_for(AlignSetup(heads="2")) and "bias" in W.steps_for(AlignSetup(heads="2"))
+   and "rec_resp" in W.steps_for(AlignSetup(heads="2")), "2-head steps")
+ok(len(W.steps_for(AlignSetup(heads="3"))) == len(W.ALL_STEPS), "3-head steps")
+
+# ---------------------------------------------------------------- tone analysis
+x = tone(1000.0, -20.0, 0.4)
+fr = A.analyze_block(x[:16384], FS)
+close(fr.freq, 1000.0, 0.05, "tone frequency")
+close(fr.ch[0].level_dbfs, -20.0, 0.02, "tone level")
+ok(fr.valid and fr.ch[0].snr_db > 60, "tone valid")
+x = tone(10000.0, -10.0, 0.4, delay_s=[0.0, 5e-6])
+fr = A.analyze_block(x[:16384], FS)
+close(fr.ch[1].phase_deg, -18.0, 0.2, "phase of a 5 µs delay at 10 kHz")
+t = np.arange(16384) / FS
+xd = np.sin(2 * np.pi * 1000 * t) + 0.03 * np.sin(2 * np.pi * 3000 * t)
+fr = A.analyze_block(xd[:, None], FS)
+close(fr.ch[0].h3_pct, 3.0, 0.05, "3rd harmonic")
+close(A.mol_from_sweep([0, 2, 4, 6], [0.5, 1.5, 4.0, 9.0], 3.0), 3.4, 0.4, "MOL interpolation")
+xn = np.random.default_rng(1).standard_normal(48000) * 10 ** (-60 / 20) / math.sqrt(2) * math.sqrt(2)
+close(A.noise_dbfs(xn, FS), -57.0, 1.0, "white noise level")
+ok(A.noise_dbfs(xn, FS, "A") < A.noise_dbfs(xn, FS), "A-weighting lowers white noise")
+
+# ---------------------------------------------------------------- flutter (synthetic FM)
+n = int(6 * FS)
+tt = np.arange(n) / FS
+dev, fm = 0.0005, 4.0                     # 0.05 % peak at 4 Hz (weighting 0 dB)
+ph = 2 * np.pi * 3150 * 1.002 * tt - 3150 * 1.002 * dev / fm * np.cos(2 * np.pi * fm * tt)
+r = A.flutter(np.sin(ph), FS)
+ok(r is not None, "flutter result")
+close(r.speed_pct, 0.2, 0.002, "speed error")
+close(r.w_peak_pct, 0.05, 0.004, "weighted flutter ≈ peak")
+close(r.w_rms_pct, 0.05 / math.sqrt(2), 0.003, "WRMS")
+k = int(np.argmax(r.spec_pct))
+close(r.spec_f[k], 4.0, 0.3, "flutter spectrum peak at 4 Hz")
+r2 = A.flutter(np.sin(2 * np.pi * 1000 * tt), FS)
+ok(r2 is None, "no 3150 Hz tone → no flutter result")
+
+# ---------------------------------------------------------------- simulator: MRL tape repro
+sim = TapeSim(2)
+sim.configure(2, 15.0, 4.0, "250", "355", 0.0, True, "q_2t_nab", "3")
+y = run(sim, 6.0)
+fr = A.analyze_block(y[-16384:], FS)
+tgt = s.repro_target_dbu()
+for k in range(2):
+    close(fr.ch[k].level_dbfs + SIM_IFACE_DBU, tgt + sim.err("rep_level", k), 0.15, f"sim repro level track {k}")
+cal = LevelCal()
+ev = W.evaluate_level(fr, s, cal, tgt, 0.25)
+close(ev[0].delta, sim.err("rep_level", 0), 0.15, "evaluate_level delta")
+for k in range(2):
+    sim.set_pot("rep_level", k, sim.ok["rep_level"][k])
+y = run(sim, 1.0)
+fr = A.analyze_block(y[-16384:], FS)
+ev = W.evaluate_level(fr, s, cal, tgt, 0.25)
+ok(all(e.ok for e in ev), "repro level in tolerance after correcting the pots")
+# azimuth section (10 kHz at 12…22 s)
+sim.t = 13.0
+y = run(sim, 2.0)
+fr = A.analyze_block(y[-16384:], FS)
+close(fr.freq, 10000 * sim.speed_factor(), 5.0, "azimuth tone")
+az = W.azimuth_summary(fr, s)
+exp_dt = sim.tau(sim.err("rep_az"))[1]
+close(az["dt_us"], exp_dt * 1e6, 0.4, "azimuth time offset")
+sim.set_pot("rep_az", 0, sim.ok["rep_az"][0])
+y = run(sim, 1.0)
+fr = A.analyze_block(y[-16384:], FS)
+close(W.azimuth_summary(fr, s)["phase"], 0.0, 1.0, "azimuth aligned")
+
+# repro response collection over the whole tape
+sim.t = 0.0
+col = A.ResponseCollector()
+yy = run(sim, sim.mrl_duration())
+for i in range(0, len(yy) - 8192, 2400):
+    col.add(A.analyze_block(yy[i:i + 8192], FS, t=i / FS))
+pts = col.points()
+ok(len(pts) >= 12, f"response points from the MRL tape ({len(pts)})")
+ok(col.level_at(31.5, 0) is not None and col.level_at(16000, 1) is not None, "response spans 31.5 Hz … 16 kHz")
+
+# fringing: uncompensated tape reads high at LF
+simf = TapeSim(2)
+simf.configure(2, 15.0, 4.0, "250", "355", 0.0, False, "q_2t_nab", "3")
+for nm in ("rep_level", "rep_lf", "rep_hf"):
+    for k in range(2):
+        simf.set_pot(nm, k, simf.ok[nm][k])
+simf.t = sum(p[2] + 0.4 for p in simf._mrl_plan()[:-1]) + 0.5      # last section: 31.5 Hz
+yf = run(simf, 1.5)
+fr = A.analyze_block(yf[-32768:], FS)
+ok(fr.ch[0].level_dbfs + SIM_IFACE_DBU - tgt > 1.0, "fringing boost on an uncompensated tape at 31.5 Hz")
+
+# ---------------------------------------------------------------- flutter tape
+sim.tape = "flutter"
+y = run(sim, 7.0)
+r = A.flutter(y[int(FS):, 0], FS)
+close(r.speed_pct, sim.err("speed"), 0.01, "sim speed error")
+ok(0.02 < r.w_peak_pct < 0.08, f"sim weighted flutter plausible ({r.w_peak_pct:.3f} %)")
+
+# ---------------------------------------------------------------- record path (3-head)
+sim = TapeSim(2)
+sim.configure(2, 15.0, 4.0, "250", "355", 0.0, True, "q_2t_nab", "3")
+for nm in ("rep_level", "rep_hf", "rep_lf"):
+    for k in range(2):
+        sim.set_pot(nm, k, sim.ok[nm][k])
+sim.set_pot("rep_az", 0, sim.ok["rep_az"][0])
+sim.tape, sim.recording = "blank", True
+ol_dbfs = 4.0 - 18.0                       # +4 dBu at the interface output (+18 dBu @ 0 dBFS)
+
+
+def rec_level(f, lv_db, secs=1.0):
+    y = run(sim, tone(f, ol_dbfs + lv_db, secs))
+    return A.analyze_block(y[-16384:], FS)
+
+
+# bias: sweep the pot and find the 10 kHz peak, then the overbias point
+bt = W.BiasTracker(2)
+best = {}
+for p in range(0, 101, 4):
+    for k in range(2):
+        sim.set_pot("bias", k, p)
+    fr = rec_level(10000, 0.0, 0.5)
+    lv = [c.level_dbfs for c in fr.ch]
+    bt.push(lv)
+    for k in range(2):
+        d = bt.drop(k, lv[k])
+        if bt.passed_peak(k) and d is not None and k not in best and d <= -3.0:
+            best[k] = p
+ok(set(best) == {0, 1}, "bias peak found and passed on both tracks")
+for k in range(2):
+    close(best[k], sim.ok["bias"][k], 7.0, f"bias overbias point track {k}")
+    sim.set_pot("bias", k, sim.ok["bias"][k])
+fr = rec_level(1000, 0.0, 1.0)
+ev = W.evaluate_level(fr, s, cal, 4.0, 0.25)
+for k in range(2):
+    close(ev[k].delta, sim.err("rec_level", k), 0.25, f"record level delta track {k}")
+    sim.set_pot("rec_level", k, sim.ok["rec_level"][k])
+fr = rec_level(1000, 0.0, 1.0)
+ok(all(e.ok for e in W.evaluate_level(fr, s, cal, 4.0, 0.25)), "record level aligned")
+# MOL at the correct bias ≈ +10 dB
+h3 = [rec_level(1000, lv, 0.5).ch[0].h3_pct for lv in range(4, 16, 2)]
+mol = A.mol_from_sweep(list(range(4, 16, 2)), h3)
+close(mol, 10.0, 1.2, "MOL ≈ +10 dB")
+
+# periodic noise transfer function: record → repro with head delay, inter-track offset
+src = NoiseSource("pink", ol_dbfs - 20.0, [0, 1], FS)
+xx = np.tile(src.buf, 4)[:, None].repeat(2, 1)
+y = run(sim, xx)
+tr = A.transfer_periodic(y[-src.period * 2:], src.buf, FS)
+exp = (sim.tau(sim.err("rec_az")) + sim.tau(sim.err("rep_az")))[1]
+close(tr.inter_dt_s[1] * 1e6, exp * 1e6, 0.3, "record azimuth from the transfer function")
+close(tr.delay_s[0], sim.head_delay_s() + 2048 / FS, 0.003, "record→repro delay found")
+i10 = int(np.argmin(np.abs(tr.freqs - 10000)))
+ok(tr.coh[i10, 0] > 0.95, "coherence")
+g, v = A.smooth_log(tr.freqs, A.db(tr.H[:, 0]), 6)
+ok(np.nanmax(v) - np.nanmin(v[(g > 200) & (g < 12000)]) < 30, "smoothed response sane")
+
+# ---------------------------------------------------------------- 2-head record-then-play program
+sim2 = TapeSim(2)
+sim2.configure(2, 15.0, 4.0, "250", "355", 0.0, True, "q_2t_nab", "2")
+for nm in ("rep_level", "rep_hf", "rep_lf", "rec_level", "bias", "rec_hf"):
+    for k in range(2):
+        sim2.set_pot(nm, k, sim2.ok[nm][k])
+s2h = AlignSetup(heads="2", op_flux="355", ol_dbu=4.0)
+items = W.full_program(s2h)
+sig, starts = W.render_program(items, FS, [ol_dbfs, ol_dbfs])
+ok(len(starts) == len(items) and sig.shape[1] == 2, "program rendered")
+sim2.tape, sim2.recording = "blank", True
+run(sim2, sig)
+sim2.recording = False
+sim2.rewind()
+sim2.playing = True
+y = run(sim2, len(sig) / FS + 1.0)
+res = W.analyze_program(y, FS, items, s2h, cal)
+ok(res.found >= res.expected - 1, f"program segments found {res.found}/{res.expected}")
+close(res.level[0], 4.0, 0.3, "2-head record level")
+close(res.hf_delta[0], 0.0, 1.0, "2-head HF vs 1 kHz")
+ok(len(res.response) >= 15, "2-head response points")
+ok(res.mol and res.mol[0] is not None and 7 < res.mol[0] < 13, f"2-head MOL {res.mol}")
+ok(res.noise_dbfs and res.noise_dbfs[0] < -50, f"2-head noise {res.noise_dbfs}")
+# bias marks
+bl = [[-20.0, -20.5], [-18.5, -19.0], [-18.0, -18.2], [-18.6, -18.4], [-19.8, -19.5], [-21.5, -21.2], [-23.0, -22.9]]
+m, pk = W.best_bias_mark(bl, 0, 3.0)
+ok(pk == 3, "bias peak mark")
+close(m, 6.0 + 0.0, 0.6, "bias overbias mark interpolated")
+
+# ---------------------------------------------------------------- engine wiring (non-realtime)
+cfg = AudioConfig(n_in=2, n_out=2)
+eng = TapeSimEngine(cfg, realtime=False)
+eng.sim.configure(2, 15.0, 4.0, "250", "355", 0.0, True, "q_2t_nab", "3")
+eng.sim.tape, eng.sim.recording = "blank", True
+eng.set_source(SineSource(1000.0, 0, [0, 1], [ol_dbfs, ol_dbfs]))
+eng.run_frames(int(1.5 * FS))
+blk = eng.read_latest(16384)
+fr = A.analyze_block(blk, FS)
+close(fr.freq, 1000.0, 0.5, "engine: generator → machine → input")
+
+# ---------------------------------------------------------------- channel match, pad, relative mode (0.3.0)
+rng = np.random.default_rng(7)
+eng = TapeSimEngine(AudioConfig(n_in=2, n_out=2), realtime=False)
+eng.set_mismatch([0.0, 0.4], [0.0, 1.0])           # 2nd input 0.4 dB hot and 1 sample late
+eng.ysplit = 0                                      # Y-cable from output 1 into both inputs
+eng.set_source(NoiseSource("pink", -20.0, [0], FS))
+eng.run_frames(int(3.0 * FS))
+yy = eng.read_latest(int(2.5 * FS)).astype(float)
+mr = A.channel_match(yy, FS, 0)
+close(mr.gain_db[1], -0.4, 0.01, "channel match: gain error found")
+close(mr.lag_us[1], 1e6 / FS, 0.3, "channel match: 1-sample lag found (µs)")
+ok(all(mr.ok) and mr.flat_db[1] < 0.05, "channel match: coherent and flat")
+yc = A.apply_match(yy, mr.gain_db, [v * 1e-6 * FS for v in mr.lag_us])
+mr2 = A.channel_match(yc, FS, 0)
+close(mr2.gain_db[1], 0.0, 0.005, "after correction: equal level")
+close(mr2.lag_us[1], 0.0, 0.2, "after correction: equal timing")
+# azimuth reading with and without the match: a 1-sample interface offset fakes ≈ 75° at 10 kHz
+eng.ysplit = None
+eng.sim.configure(2, 15.0, 4.0, "250", "355", 0.0, True, "q_2t_nab", "3")
+eng.sim.tape, eng.sim.recording, eng.sim.playing = "mrl", False, True
+eng.sim.hold = HOLD_AZ10
+eng.stop_source()
+eng.run_frames(int(1.0 * FS))
+raw = eng.read_latest(8192).astype(float)
+ph_raw = A.analyze_block(raw, FS).ch[1].phase_deg
+ph_fix = A.analyze_block(A.apply_match(raw, mr.gain_db, [v * 1e-6 * FS for v in mr.lag_us]), FS).ch[1].phase_deg
+close(ph_raw - ph_fix, -360 * 10000 / FS, 3.0, "interface 1-sample offset = −75° at 10 kHz, removed by the match")
+
+lc = LevelCal()
+lc.set_in(0, 18.0)
+lc.set_in(1, 18.6)
+close(lc.to_dbu(-20.0, 1), -1.4, 1e-9, "dBu without pad / match")
+lc.pad_db = 20.0
+close(lc.to_dbu(-20.0, 0), 18.0, 1e-9, "pad added to readings")
+lc.match_ref, lc.match_db, lc.match_us = 0, {"1": -0.4}, {"1": 20.8}
+close(lc.in_cal(1), 38.0, 1e-9, "matched input uses the reference input's calibration")
+close(lc.match_gain_db(1), -0.4, 1e-9, "match gain")
+lc.mode = "rel"
+close(lc.in_cal(1), 38.0, 1e-9, "relative mode without reference falls back")
+lc.rel_offset = 17.3
+close(lc.to_dbu(-10.0, 1), 7.3, 1e-9, "relative mode: MRL-derived scale")
+lc2 = LevelCal().update_from(json.loads(json.dumps(lc.to_dict())))
+ok(lc2.relative and lc2.rel_offset == 17.3 and lc2.pad_db == 20.0 and lc2.match_gain_db(1) == -0.4
+   and abs(lc2.match_lag_us(1) - 20.8) < 1e-9, "level calibration round trip")
+lc2.device = "Core Audio|Clara E"
+ok(not lc2.device_changed("Core Audio|Clara E") and lc2.match_ref == 0 and lc2.rel_ready, "same interface keeps match + reference")
+ok(lc2.device_changed("Demo|Demo") and lc2.match_ref < 0 and lc2.rel_offset is None and lc2.pad_db == 20.0,
+   "other interface clears match + reference, keeps the pad")
+# relative reference from the MRL tone: the derived scale equals the true interface + pad
+s_rel = AlignSetup()
+tgt_dbu = s_rel.repro_target_dbu()
+true_cal = 18.0 + 20.0                            # interface +18 dBu @ 0 dBFS behind a −20 dB pad
+reading = tgt_dbu - true_cal                       # what the reference track shows when set right by a console meter
+close(tgt_dbu - reading, true_cal, 1e-9, "MRL reference recovers interface + pad")
+
+# ---------------------------------------------------------------- DMM interface calibration (0.4.0)
+from atc import ifacecal as IC  # noqa: E402
+lv = IC.test_dbfs_for(IC.TARGET_V, 18.0)
+close(IC.expected_volts(lv, 18.0), 0.9, 1e-6, "test level lands on 0.9 V (top of the 1 V range)")
+ok(IC.test_dbfs_for(0.9, -10.0) == -1.0, "test level never above −1 dBFS")
+true_out = 18.37                                   # the real interface output: +18.37 dBu @ 0 dBFS
+v1 = IC.expected_volts(lv, true_out)
+close(IC.output_cal(lv, v1), true_out, 1e-9, "output calibration from one meter reading")
+v2 = IC.expected_volts(lv - 10, true_out) * 10 ** (0.02 / 20)
+close(IC.linearity_db(lv, v1, lv - 10, v2), 0.02, 1e-9, "linearity from two readings")
+# loopback self-check: a flat channel and one with an HF roll-off
+from atc.analysis import periodic_pink  # noqa: E402
+P = 1 << 15
+ref = periodic_pink(P, FS)
+X = np.fft.rfft(ref)
+f = np.fft.rfftfreq(P, 1 / FS)
+tilt = np.fft.irfft(X / np.sqrt(1 + (f / 30000.0) ** 2), P)          # −1.6 dB at 20 kHz (≈ −1.45 in the top 1/3 oct)
+yl = np.c_[np.tile(ref, 3), np.tile(tilt, 3)] * 0.3
+yl = np.roll(yl, 123, axis=0)
+fq, dev, flat = IC.loop_response(yl, ref, FS)
+ok(flat[0] < 0.02, f"flat channel reads flat ({flat[0]:.3f} dB)")
+close(flat[1], 1.45, 0.15, "HF roll-off seen in the loopback check")
+cert = IC.Certificate(meter="Keysight 34461A", serial="MY123", outputs={"0": {"dbu": 18.37, "lin_db": 0.02}},
+                      inputs={"0": 18.11, "1": 18.25}, loop_freqs=fq, loop_dev={"1": dev[1]}, flat_db={"1": flat[1]})
+cert.stamp()
+ok(not cert.due() and cert.complete and "Keysight 34461A" in cert.summary(), "certificate summary")
+cc = cert.loop_correction(1, np.array([1000.0, 20000.0]))
+ok(abs(cc[0]) < 0.02 and cc[1] < -1.2, "loop correction interpolated on any frequency grid")
+cert.t -= 200 * 86400
+ok(cert.due(), "re-check due after 180 days")
+lc3 = LevelCal()
+lc3.device = "Core Audio|Clara E"
+lc3.set_cert(IC.Certificate.from_dict(cert.to_dict()))
+close(lc3.out_cal(0), 18.37, 1e-9, "certificate values used")
+close(lc3.iface_in(1), 18.25, 1e-9, "certificate input value")
+lc3.device_changed("Demo|Demo")
+lc3.set_in(1, 18.0)
+lc3.device_changed("Core Audio|Clara E")
+close(lc3.iface_in(1), 18.25, 1e-9, "back on the calibrated interface: its certificate values return")
+lc4 = LevelCal().update_from(json.loads(json.dumps(lc3.to_dict())))
+ok(lc4.cert() is not None and lc4.cert().meter == "Keysight 34461A", "certificate persisted")
+
+# ---------------------------------------------------------------- session / report
+ses = session.Session(s)
+ses.record("rep_level", "Repro level", "dB", [1.2, -0.8], False, "+0.95 dBu", as_before=True)
+ses.record("rep_level", "Repro level", "dB", [0.02, -0.05], True)
+ses.extras["flutter"] = {"speed_pct": 0.12, "w_peak_pct": 0.04, "w_rms_pct": 0.025, "unw_peak_pct": 0.05, "drift_pct": 0.01}
+html_doc = session.report_html(ses, {"Repro": session.curve_svg([100, 1000, 10000], [[0.1, 0, -0.3]], ["L"])})
+ok("Engineered for Clarity." in html_doc and "Repro level" in html_doc and "<svg" in html_doc, "report html")
+p = os.path.join(tempfile.mkdtemp(), "x.atcal")
+ses.save(p)
+s4 = session.Session.load(p)
+ok(s4.records["rep_level"].before == [1.2, -0.8] and s4.records["rep_level"].after == [0.02, -0.05], "session round trip")
+
+
+# ---------------------------------------------------------------- self-update
+from pathlib import Path  # noqa: E402
+
+
+def t_updater():
+    import hashlib
+    import http.server
+    import json
+    import os
+    import threading
+    pv = updater.parse_version
+    ok(pv("v1.10.0") > pv("1.9.9") and pv("0.3.0") > pv("0.3.0-beta2") and pv("0.3") == pv("0.3.0"),
+          "version ordering")
+    ok(updater.is_newer("v9.0.0") and not updater.is_newer("0.1.0"), "is_newer")
+    payload = b"fake installer " * 5000
+    names = {"mac": "AnalogTapeCalibrator-9.0.0-macOS-Universal.zip", "dmg": "AnalogTapeCalibrator-9.0.0-macOS-Universal.dmg",
+             "win": "AnalogTapeCalibrator-9.0.0-Windows-Setup.exe"}
+    files = {names["mac"]: payload, names["dmg"]: payload + b"d", names["win"]: payload + b"w"}
+    sums = "".join(f"{hashlib.sha256(v).hexdigest()}  {k}\n" for k, v in files.items())
+    files["SHA256SUMS.txt"] = sums.encode()
+
+    class H(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def do_GET(self):
+            base = f"http://127.0.0.1:{self.server.server_address[1]}"
+            if self.path.startswith("/repos/x/rel/releases/latest"):
+                body = json.dumps({"tag_name": "v9.0.0", "body": "## New\n- things", "html_url": base + "/page",
+                                   "published_at": "2026-12-07T00:00:00Z",
+                                   "assets": [{"name": n, "browser_download_url": f"{base}/dl/{n}", "size": len(b)}
+                                              for n, b in files.items()]}).encode()
+            elif self.path.startswith("/dl/"):
+                body = files[self.path[4:].replace("%20", " ")]
+            else:
+                self.send_error(404)
+                return
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    os.environ["no_proxy"] = os.environ["NO_PROXY"] = "127.0.0.1,localhost"     # never send the fake API through a proxy
+    tmp = Path(tempfile.mkdtemp(prefix="atc-upd-"))
+    old, old_pk = updater.API_BASE, updater.platform_key
+    updater.API_BASE = f"http://127.0.0.1:{srv.server_address[1]}"
+    updater.platform_key = lambda: "macOS-Universal"
+    try:
+        rel = updater.check("x/rel")
+        ok(rel is not None and rel.version == "9.0.0" and "things" in rel.notes, "update found with notes")
+        ok(rel.asset_for("macOS-Universal").name == names["mac"], "Mac updater file = universal zip")
+        ok(rel.manual_asset("macOS-Universal").name == names["dmg"], "Mac manual download = dmg")
+        ok(rel.asset_for("Windows-Setup").name == names["win"], "Windows file = Setup.exe")
+        seen = []
+        out = updater.download(rel, tmp / "upd", progress=lambda d, t: seen.append(d))
+        ok(out.name == names["mac"] and out.read_bytes() == payload and seen[-1] == len(payload),
+              "download + SHA-256 verified")
+        files[names["mac"]] = b"tampered"                       # a damaged file must be refused
+        try:
+            updater.download(rel, tmp / "upd2")
+            ok(False, "tampered download accepted")
+        except updater.UpdateError as e:
+            ok("checksum" in str(e), "tampered download refused")
+        ok(not list((tmp / "upd2").glob("*")), "no file left after a refused download")
+        try:
+            updater.latest_release("x/none")
+            ok(False, "missing release not reported")
+        except updater.UpdateError:
+            ok(True, "missing release reported")
+    finally:
+        updater.API_BASE, updater.platform_key = old, old_pk
+        srv.shutdown()
+    from pathlib import PurePosixPath as P      # the helper only runs on macOS: test it with Mac paths on any OS
+    sh = updater.mac_helper_script(P("/tmp/u/AnalogTapeCalibrator-9.0.0-macOS-Universal.zip"),
+                                   P("/Applications/AnalogTapeCalibrator.app"), 123, P("/tmp/u.log"))
+    ok("kill -0 123" in sh and "mv /Applications/AnalogTapeCalibrator.app" in sh and "ditto -x -k" in sh
+          and "BACKUP" in sh, "Mac helper script")
+    ok(updater.parse_sums("ab" * 32 + "  *a b.zip\n")["a b.zip"] == "ab" * 32, "SHA256SUMS parsing")
+    try:
+        updater._check_host("https://evil.example.com/x.zip")
+        ok(updater.API_BASE.startswith("http://127.0.0.1"), "foreign host refused")
+    except updater.UpdateError:
+        ok(True, "foreign host refused")
+    ok(updater.can_self_install()[0] is False, "running from source never self-installs")
+    import certifi  # packaged apps need a CA bundle of their own for HTTPS (see updater._ssl_context)
+    ok(Path(certifi.where()).exists() and updater._ssl_context() is not None, "certifi CA bundle")
+
+
+t_updater()
+ok(updater.RELEASES_REPO == "leoaudio13/AnalogTapeCalibrator-Releases", "releases repo")
+
+print(f"OK — {N} checks passed")

@@ -1,0 +1,23 @@
+# Linux check: core + GUI tests (demo tape machine, no audio hardware) and a test build of the Linux tarball.
+name: Linux build
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: System libraries (PortAudio, Qt xcb helpers)
+        run: sudo apt-get update && sudo apt-get install -y libportaudio2 libxcb-cursor0 libxkbcommon-x11-0 libegl1 libgl1 libfontconfig1 libdbus-1-3
+      - name: Test and build
+        run: PYTHON=python bash build_linux.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AnalogTapeCalibrator-Linux-x86_64
+          path: AnalogTapeCalibrator-*-Linux-*.tar.gz

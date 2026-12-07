@@ -1,18 +1,108 @@
-# AnalogTapeCalibrator — downloads
+# AnalogTapeCalibrator
 
-Step-by-step alignment of analog tape machines with MRL calibration tapes (NAB, IEC1/CCIR, AES) and any audio interface.
-Open reel ¼" / ½" 2-track, multitrack 1" / 2", playback-only and 2-head machines.
+Step-by-step alignment of analog tape machines with a reproducer calibration tape (MRL, STL, JRF, DIN …; NAB,
+IEC1/CCIR, AES) and any audio interface. Open reel ¼" / ½" 2-track, multitrack 1" / 2", playback-only and 2-head
+machines. macOS, Windows and Linux.
 
-**Download the latest version:** [Releases](../../releases/latest)
+By Clarity Productions — *Engineered for Clarity.*
+
+![Repro azimuth with XY display](screenshots/03-repro-azimuth-xy.png)
+
+## Download
+
+**Latest version:** [Releases](../../releases/latest)
 
 | File | For |
 |---|---|
-| `AnalogTapeCalibrator-X.Y.Z-Universal.dmg` | macOS 12 or newer — one app for Apple Silicon and Intel Macs |
-| `AnalogTapeCalibrator-X.Y.Z-Windows-Setup.exe` | Windows 10 / 11 — one-click installer with uninstaller, no admin rights needed |
+| `AnalogTapeCalibrator-X.Y.Z-macOS-Universal.dmg` | macOS 12 or newer — one app for Apple Silicon and Intel Macs |
+| `AnalogTapeCalibrator-X.Y.Z-Windows-Setup.exe` | Windows 10 / 11 — installer with uninstaller, no admin rights needed |
+| Linux | build from source (below) — takes a few minutes |
 
 The Windows installer is not code-signed yet: if SmartScreen appears, click **More info → Run anyway**.
-On a Mac, the first start may need right-click → **Open**.
+On a Mac, the first start may need right-click → **Open**. Mac and Windows copies update themselves
+(⟳ Check for updates in the header).
 
-This repository holds only the installers. Feedback and bug reports: https://www.facebook.com/ClarityProductionsVietnam
+## What it does
+
+- A wizard from machine set-up to report: repro level, azimuth (XY or phase response), HF EQ, repro response,
+  speed & flutter (IEC 60386 weighting), bias (peak + overbias), record level / azimuth / HF EQ, record response
+  with live pink noise, MOL (3 % THD3), S/N and crosstalk. 2-head machines use record-then-play programs.
+- Trustworthy readings with any interface:
+  - calibrate the interface with a 5½-digit true-RMS DMM, and keep a certificate per interface;
+  - channel-match the inputs with a Y-cable (level and timing);
+  - set a pad and get a headroom check for studio levels;
+  - or work relative to the calibration tape when no meter is at hand.
+- A machine library (Studer, Ampex, Otari, MCI, Revox, Technics, Tascam, Nagra …) and blank tape stocks with
+  overbias defaults.
+- A built-in demo tape machine with virtual adjustment pots, so you can try every step without a machine.
+- English and Vietnamese.
+
+A passive line adapter (0 / −10 / −20 dB pad, 600 Ω load, CAL Y-split) can be built for about US$40–70:
+see [docs/line-adapter.md](docs/line-adapter.md).
+
+## Build from source
+
+The app is Python 3.10–3.13 + Qt for Python (PySide6) + NumPy + PortAudio (python-sounddevice).
+
+### Linux
+
+```bash
+# Debian / Ubuntu (Fedora / Arch: see the top of build_linux.sh)
+sudo apt install python3-venv libportaudio2 libxcb-cursor0 libxkbcommon-x11-0 libegl1
+git clone https://github.com/leoaudio13/AnalogTapeCalibrator-Releases.git AnalogTapeCalibrator
+cd AnalogTapeCalibrator
+
+bash build_linux.sh --run     # set up a virtual environment and start the app from source
+bash build_linux.sh           # run the tests and build AnalogTapeCalibrator-X.Y.Z-Linux-<arch>.tar.gz
+```
+
+The `.tar.gz` holds a self-contained folder: run `./AnalogTapeCalibrator/AnalogTapeCalibrator`, or
+`./AnalogTapeCalibrator/install.sh` for a menu entry. Audio goes through PortAudio's **JACK** or **ALSA** host APIs.
+With PipeWire, both work through `pipewire-jack` or `pipewire-alsa`. Pick the driver and the interface on the
+**Audio** page.
+
+The Linux version is new — reports from Linux users are very welcome.
+
+### macOS
+
+`bash build_mac_universal.sh` makes one app for Apple Silicon and Intel: the zip and dmg are created next to
+the script, and the app is installed to /Applications. `bash build_mac.sh` makes an Apple-Silicon-only build.
+
+### Windows
+
+Run `build_windows.bat`. It needs Python 3.12/3.13 and Inno Setup for the installer. It makes
+`AnalogTapeCalibrator-X.Y.Z-Windows-Setup.exe`.
+
+### Tests
+
+```bash
+python tests/test_core.py                                  # measurement core, demo machine, updater (no Qt)
+QT_QPA_PLATFORM=offscreen python tests/test_gui_smoke.py   # whole GUI with the demo machine, EN + VI
+```
+
+## Layout
+
+| Path | What |
+|---|---|
+| `atc/analysis.py` | tone / phase / THD analysis, flutter demodulation, periodic-noise transfer function, channel match |
+| `atc/standards.py`, `tapes.py`, `machines.py` | fluxivity and EQ standards, calibration tapes, blank tapes, machine library |
+| `atc/wizard.py`, `session.py` | wizard steps, targets, pass / fail, `.atcal` sessions, HTML report |
+| `atc/ifacecal.py` | DMM interface calibration and certificate |
+| `atc/tapesim.py` | the demo tape machine |
+| `atc/audio.py` | PortAudio engine, tone and noise generators |
+| `atc/gui/` | Qt interface |
+| `atc/updater.py` | self-update from GitHub Releases (macOS / Windows) |
+
+## Feedback
+
+Bug reports, questions and pull requests are welcome here, or via https://www.facebook.com/ClarityProductionsVietnam
+
+## License
+
+Copyright © 2026 Leo Ngo — Clarity Productions.
+
+AnalogTapeCalibrator is free software under the **GNU General Public License v3.0** (see [LICENSE](LICENSE)). You may
+use, study, change and share it. If you distribute a changed version, it must stay under the GPL with its source
+available. It comes with no warranty. Qt for Python (PySide6) is used under the LGPL v3.
 
 Clarity Productions — *Engineered for Clarity.*

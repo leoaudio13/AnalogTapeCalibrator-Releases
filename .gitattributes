@@ -1,2 +1,10 @@
 # Auto detect text files and perform LF normalization
 * text=auto
+# Windows scripts and the Inno Setup script keep CRLF line endings (cmd.exe needs them)
+*.bat text eol=crlf
+*.iss text eol=crlf
+# binary assets
+*.png binary
+*.ico binary
+*.icns binary
+*.bmp binary

@@ -1,0 +1,406 @@
+"""GUI smoke test with real Qt (offscreen) and the realtime demo machine, in English and Vietnamese.
+
+    QT_QPA_PLATFORM=offscreen python tests/test_gui_smoke.py          (runs both languages in subprocesses)
+The user's real settings are never touched (ATC_SETTINGS_INI → temp file)."""
+import os
+import subprocess
+import sys
+import tempfile
+import time
+
+ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+sys.path.insert(0, ROOT)
+
+
+def run(lang: str) -> int:
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    os.environ["ATC_SETTINGS_INI"] = os.path.join(tempfile.mkdtemp(prefix="atc-gui-"), "s.ini")
+    os.environ["ATC_UPDATE_CHECK"] = "0"
+    from atc import i18n
+    i18n.set_lang(lang)
+    import numpy as np
+    from PySide6.QtWidgets import QApplication
+
+    from atc import audio, session as SS
+    from atc.gui.app import MainWindow, setup_app
+    from atc.tapesim import MRL_FREQ_SECTION
+
+    fake = os.environ.get("ATC_FAKE_QT") == "1"       # dev only: stand-in Qt, simulated time
+    clock = [1000.0]
+    if fake:
+        import types
+        from PySide6 import tick_timers
+        from atc import audio as _audio
+        from atc.gui import wizard_panels as _wp
+        _orig = _audio.make_engine
+        _audio.make_engine = lambda cfg, realtime=True: _orig(cfg, realtime=False)
+        _wp.time = types.SimpleNamespace(monotonic=lambda: clock[0], strftime=time.strftime)
+    app = setup_app([sys.argv[0]])
+    w = MainWindow(start_engine=False)
+    st = w.state
+    logs: list[str] = []
+    st.log.connect(logs.append)
+    st.cfg = audio.AudioConfig(api=audio.DEMO_API, in_name=audio.DEMO_DEVICE, out_name=audio.DEMO_DEVICE, n_in=2, n_out=2)
+    ok_, msg = st.start_engine()
+    assert ok_, msg
+    w.show()
+    w.nav.setCurrentRow(0)
+    n = 0
+
+    def pump(sec):
+        if fake:
+            for _ in range(max(1, int(round(sec * 10)))):
+                if st.engine is not None:
+                    st.engine.run_frames(4800)
+                clock[0] += 0.1
+                tick_timers(100)
+            return
+        t = time.monotonic()
+        while time.monotonic() - t < sec:
+            app.processEvents()
+            time.sleep(0.01)
+
+    def check(c, m):
+        nonlocal n
+        if not c:
+            raise AssertionError(m)
+        n += 1
+
+    wiz = w.p_wizard
+    sim = st.sim
+    check(w.dock.isVisible(), "demo dock visible")
+    check(len(wiz.steps) == 17, f"3-head: 17 steps ({len(wiz.steps)})")
+
+    def goto(k):
+        wiz._select(k)
+        pump(0.2)
+        check(wiz.cur == k, f"step {k}")
+
+    # ---- set-up steps
+    for k in ("machine", "interface", "levelcal", "prepare"):
+        goto(k)
+    for cb in wiz.panel("prepare").checks:
+        cb.setChecked(True)
+    check(wiz.panel("prepare").done(), "prepare done")
+    # machine panel: choose Studer A810, 15 ips IEC1, +6 op level, MRL 250
+    mp = wiz.panel("machine")
+    goto("machine")
+    mp.machine.setCurrentIndex(mp.machine.findData("studer_a810"))
+    pump(0.2)
+    mp.speed.setCurrentIndex(mp.speed.findData(15.0))
+    mp.eq.setCurrentIndex(mp.eq.findData("IEC1"))
+    mp.op.setCurrentIndex(mp.op.findData("355"))
+    mp.flux.setCurrentIndex(mp.flux.findData("250"))
+    pump(0.3)
+    s = st.setup
+    check(s.machine_key == "studer_a810" and s.ips == 15.0 and s.eq == "IEC1", "machine set-up saved")
+    check(abs(s.repro_target_dbu() - 0.95) < 0.05, "target −3 VU")
+    check(sim.tracks == s.tracks == 2, "sim tracks")
+
+    # ---- repro level
+    goto("rep_level")
+    pump(2.5)
+    lp = wiz.panel("rep_level")
+    d = [x for x in lp.meters.deltas]
+    check(len(d) == 2 and all(v is not None for v in d), f"repro level deltas {d}")
+    for k in range(2):
+        check(abs(d[k] - sim.err("rep_level", k)) < 0.25, f"repro delta track {k}: {d[k]} vs {sim.err('rep_level', k)}")
+        sim.set_pot("rep_level", k, sim.ok["rep_level"][k])
+    pump(0.5)
+    check(all(abs(v) < 0.25 for v in lp.meters.deltas), f"meters follow a pot change within 0.5 s ({lp.meters.deltas})")
+    pump(3.5)
+    r = st.session.records.get("rep_level")
+    check(r is not None and r.ok and r.before and abs(r.before[0]) > 0.3, f"repro level auto-saved ok ({r})")
+
+    # ---- repro azimuth: phase visible, then XY / phase-response toggle
+    goto("rep_az")
+    pump(2.0)
+    ap = wiz.panel("rep_az")
+    check(ap.meters.deltas and ap.meters.deltas[1] is not None and abs(ap.meters.deltas[1]) > 3, "azimuth error shown")
+    sim.set_pot("rep_az", 0, sim.ok["rep_az"][0])
+    pump(2.0)
+    check(abs(ap.meters.deltas[1]) < 3, f"azimuth aligned ({ap.meters.deltas[1]})")
+    pane = ap.view
+    check(pane.mode == "xy", "phase pane default XY")
+    check(len(pane.xy.x) > 100, "XY data (tone ellipse)")
+    pane.b_resp.click()
+    pump(0.3)
+    check(pane.mode == "resp" and str(st.settings.value("ui/phase_mode")) == "resp", "switch to phase response, remembered")
+    check("t1" in pane.plot.traces, "phase response trace")
+    pane.b_xy.click()
+    pump(0.1)
+    sim.set_pot("rep_az", 0, sim.ok["rep_az"][0] + 10)
+    pump(0.5)
+    check(abs(ap.meters.deltas[1]) > 5, f"azimuth display follows the screw within 0.5 s ({ap.meters.deltas[1]})")
+    sim.set_pot("rep_az", 0, sim.ok["rep_az"][0])
+    pump(0.5)
+    check(abs(ap.meters.deltas[1]) < 3, "azimuth back to 0 within 0.5 s")
+    ap._save(False)
+    check(st.session.records["rep_az"].ok, "azimuth saved ok")
+
+    # ---- repro HF
+    goto("rep_hf")
+    pump(2.0)
+    hp = wiz.panel("rep_hf")
+    for k in range(2):
+        sim.set_pot("rep_hf", k, sim.ok["rep_hf"][k])
+    pump(3.5)
+    check(st.session.records.get("rep_hf") is not None and st.session.records["rep_hf"].ok, "repro HF saved ok")
+    _ = hp
+
+    # ---- repro response from the MRL tape (shortened sections for the test)
+    orig = sim._mrl_plan
+
+    def short_plan():
+        return [(f, lv, 0.9) for f, lv, _d in orig()]
+    sim._mrl_plan = short_plan
+    goto("rep_resp")
+    sim.t = sum(p[2] + 0.4 for p in short_plan()[:3])
+    pump(len(MRL_FREQ_SECTION) * 1.3 + 1.0)
+    rp = wiz.panel("rep_resp")
+    pts = rp.col.points()
+    check(len(pts) >= 10, f"response points {len(pts)}")
+    check("t0" in rp.view.resp.traces and "t1" in rp.view.resp.traces, "response traces")
+    rp._save()
+    check("rep_resp" in st.session.curves, "response curve saved")
+    sim._mrl_plan = orig
+
+    # ---- flutter
+    goto("flutter")
+    fp = wiz.panel("flutter")
+    fp.secs.setCurrentIndex(fp.secs.findData(5.0))
+    fp._measure()
+    pump(6.5)
+    fl = st.session.extras.get("flutter")
+    check(fl is not None and abs(fl["speed_pct"] - sim.err("speed")) < 0.02, f"flutter / speed {fl}")
+
+    # ---- record side
+    goto("blank")
+    wiz.panel("blank").confirm.setChecked(True)
+    pump(0.2)
+    check(sim.tape == "blank" and sim.recording, "demo: blank tape recording")
+    goto("bias")
+    bp = wiz.panel("bias")
+    for k in range(2):
+        sim.set_pot("bias", k, 5.0)
+    pump(1.0)
+    fr0 = st.last_frame
+    check(fr0 is not None and fr0.valid and abs(fr0.freq - 10000) < 50, f"10 kHz from the record path ({fr0.freq if fr0 else None}, {[(c.level_dbfs, c.snr_db) for c in fr0.ch]}"
+          f"tape={sim.tape} rec={sim.recording} src={st.engine.source})")
+    bp.bt.reset(2)
+    pos = [5.0, 5.0]
+    done_t = [False, False]
+    for _step in range(60):
+        for k in range(2):
+            if not done_t[k]:
+                pos[k] += 2.0
+                sim.set_pot("bias", k, pos[k])
+        pump(0.7)
+        dd = bp.meters.deltas
+        for k in range(2):
+            if dd and k < len(dd) and dd[k] is not None and dd[k] <= 0.0:
+                done_t[k] = True
+        if all(done_t):
+            break
+    check(all(dd is not None for dd in bp.meters.deltas), f"bias peak passed ({bp.meters.deltas})")
+    for k in range(2):
+        check(abs(sim.pots["bias"][k] - sim.ok["bias"][k]) < 9, f"bias ends near the correct pot track {k}: {sim.pots['bias']} vs {sim.ok['bias']} {bp.meters.deltas}")
+        sim.set_pot("bias", k, sim.ok["bias"][k])
+    bp._save()
+    goto("rec_level")
+    pump(2.0)
+    for k in range(2):
+        sim.set_pot("rec_level", k, sim.ok["rec_level"][k])
+    pump(4.0)
+    check(st.session.records.get("rec_level") is not None and st.session.records["rec_level"].ok, "record level ok")
+    goto("rec_az")
+    pump(2.0)
+    check(wiz.panel("rec_az").meters.deltas[1] is not None, "record azimuth reading")
+    goto("rec_hf")
+    pump(5.0)
+    check(wiz.panel("rec_hf")._d is not None, "record HF 10k − 1k")
+    goto("rec_resp")
+    rr = wiz.panel("rec_resp")
+    rr.mode.setCurrentIndex(rr.mode.findData("noise"))
+    rr.b_run.setChecked(True)
+    pump(2.0)
+    check("t0" in rr.view.resp.traces and "t1" in rr.view.phase.traces, "live noise response + phase within 2 s")
+
+    def hf_db(i):
+        t = rr.view.resp.traces["t%d" % i]
+        k = int(np.argmin(np.abs(t.x - 10000)))
+        return float(t.y[k])
+    before = hf_db(0)
+    sim.set_pot("rec_hf", 0, sim.ok["rec_hf"][0] + 25)       # record HF error becomes +2 dB at 10 kHz
+    pump(1.5)
+    check(abs(hf_db(0) - 2.0) < 0.35 and abs(before - 2.0) > 0.5,
+          f"live response follows the Record HF pot within 1.5 s ({before:.2f} → {hf_db(0):.2f}, want 2.0)")
+    sim.set_pot("rec_hf", 0, sim.ok["rec_hf"][0])
+    pump(1.0)
+    rr.b_run.setChecked(False)
+    rr._save()
+    goto("perf")
+    pp = wiz.panel("perf")
+    pp._noise()
+    pump(4.0)
+    check("noise" in pp.results, "noise measured")
+    goto("report")
+    rep = wiz.panel("report")
+    check(rep.table.rowCount() >= 8, f"report rows {rep.table.rowCount()}")
+    html = SS.report_html(st.session, {})
+    check("Engineered for Clarity." in html, "report slogan")
+
+    # ---- other pages
+    for i in range(w.nav.count()):
+        w.nav.setCurrentRow(i)
+        pump(0.4)
+    w.nav.setCurrentRow(1)
+    pump(1.0)
+    check(w.p_meters.table.rowCount() == 2, "meters table")
+    w.nav.setCurrentRow(0)
+    pump(0.2)
+
+    # ---- 2-head and playback-only machines
+    mp.heads.setCurrentIndex(mp.heads.findData("2"))
+    pump(0.3)
+    check("rec_level" not in wiz.steps and "bias" in wiz.steps, "2-head steps")
+    goto("rec_resp")
+    check(wiz.stack.currentWidget() is wiz.panels["rec_resp_2h"], "2-head program panel")
+    prog = wiz.panels["rec_resp_2h"]
+    prog._play()
+    pump(1.5)
+    check(sim.recording and prog.mode == "play", "program recording")
+    prog._stop()
+    mp.heads.setCurrentIndex(mp.heads.findData("play"))
+    pump(0.3)
+    check("bias" not in wiz.steps and "rep_level" in wiz.steps, "playback-only steps")
+    mp.heads.setCurrentIndex(mp.heads.findData("3"))
+    # ---- multitrack demo (8 tracks)
+    mp.tracks.setValue(8)
+    pump(1.5)
+    check(sim.tracks == 8 or st.sim.tracks == 8, "8-track demo")
+    goto("rep_level")
+    pump(2.0)
+    check(len(wiz.panel("rep_level").meters.names) == 8, "8 track meters")
+
+    # ---- 0.3.0: interface mismatch → channel match (Y-cable) → relative (MRL) reference
+    mp.tracks.setValue(2)
+    pump(1.0)
+    w.demo.mismatch.setChecked(True)
+    goto("levelcal")
+    lcp = wiz.panel("levelcal")
+    lcp._match()
+    pump(4.0)
+    cal = st.cal
+    check(cal.match_ref == st.in_channels()[0] and abs(cal.match_gain_db(st.in_channels()[1]) + 0.4) < 0.03,
+          f"channel match found the 0.4 dB interface error ({cal.match_db})")
+    check(abs(cal.match_lag_us(st.in_channels()[1]) - 1e6 / st.engine.fs) < 1.5, f"channel match lag ({cal.match_us})")
+    check("chmatch" in st.session.records, "channel match recorded in the session")
+    # the matched readings: a Y-split now reads identical on both inputs
+    st.engine.ysplit = 0
+    st.play_tone(10000.0, -10.0, [0], owner="t")
+    pump(1.0)
+    fr = st.last_frame
+    check(fr is not None and fr.valid and abs(fr.ch[1].level_dbfs - fr.ch[0].level_dbfs) < 0.05
+          and abs(fr.ch[1].phase_deg) < 2.0, f"matched inputs read the same ({fr.ch[1].phase_deg if fr else None}°)")
+    st.stop_gen()
+    st.engine.ysplit = None
+    # pad: the reference shifts with it, readings stay right
+    lcp.pad.setCurrentIndex(lcp.pad.findData(20.0))
+    pump(0.3)
+    check(cal.pad_db == 20.0 and st.engine.pad_db == 20.0, "pad set (demo has it fitted)")
+    # relative mode: set the reference from track L in Repro level
+    lcp.mode.setCurrentIndex(lcp.mode.findData("rel"))
+    pump(0.2)
+    check(cal.relative and not cal.rel_ready, "relative mode, no reference yet")
+    goto("rep_level")
+    rp = wiz.panel("rep_level")
+    check(rp.relbox.isVisible() or fake, "relative reference controls shown")
+    pump(1.5)
+    rp._set_reference()
+    pump(1.0)
+    check(cal.rel_ready, "MRL reference set")
+    ev = rp._last
+    check(ev is not None and abs(ev[0].delta) < 0.1, f"reference track reads the target ({ev[0].delta if ev else None})")
+    # the derived scale: interface (+18) + pad (20) ± the reference track's repro-level error in the demo
+    check(abs(cal.rel_offset - (18.0 + 20.0)) < 6.0, f"derived scale ≈ interface + pad ({cal.rel_offset:.2f})")
+    goto("levelcal")
+    check(lcp.done(), "level step done in relative mode")
+    # back to the calibrated set-up for the rest of the test
+    lcp.mode.setCurrentIndex(lcp.mode.findData("abs"))
+    lcp.pad.setCurrentIndex(lcp.pad.findData(0.0))
+    lcp._match_clear()
+    w.demo.mismatch.setChecked(False)
+    pump(0.3)
+    check(not cal.relative and cal.pad_db == 0.0 and cal.match_ref < 0, "set-up restored")
+
+    # ---- 0.4.0: DMM calibration of the interface (demo meter), loopback inputs, self-check, certificate
+    from atc.gui.dmm_cal import DmmCalWidget
+    from atc import ifacecal as IC
+    dm = DmmCalWidget(st)
+    dm.meter.setText("Keysight 34461A")
+    dm.serial.setText("MY0001")
+    check(len(dm.rows) == len(st.out_channels()) >= 2, "one output row per track")
+    for r in dm.rows:
+        r["b1"].setChecked(True)
+        pump(0.2)
+        check(abs(r["v1"].value() - IC.TARGET_V) < 0.01, f"test level reads ≈ 0.9 V ({r['v1'].value()})")
+        r["b2"].setChecked(True)
+        pump(0.2)
+        r["b2"].setChecked(False)
+        check(abs(r.get("cal", 0) - 18.0) < 0.01 and abs(r.get("lin", 1)) < 0.01, f"output cal + linearity ({r.get('cal')})")
+    dm.rows[0]["b1"].setChecked(True)
+    dm._inputs()
+    check(not dm.rows[0]["b1"].isChecked(), "meter-tone buttons released when the loopback takes over")
+    pump(2.5)
+    check(len(dm.cert.inputs) == len(st.in_channels()) and all(abs(v - 18.0) < 0.05 for v in dm.cert.inputs.values()),
+          f"inputs calibrated by loopback ({dm.cert.inputs})")
+    dm._check()
+    pump(7.5)
+    check(dm.cert.flat_db and max(dm.cert.flat_db.values()) < 0.1, f"loopback flat ({dm.cert.flat_db})")
+    check(dm.cert.noise_dbu and max(dm.cert.noise_dbu.values()) < -60, f"noise floor ({dm.cert.noise_dbu})")
+    check(dm.cert.thd_pct and max(dm.cert.thd_pct.values()) < 0.05, f"loopback THD ({dm.cert.thd_pct})")
+    check(dm._save() and st.cal.cert() is not None and "Keysight" in st.cal.cert().summary(), "certificate saved")
+    check("ifacecal" in st.session.records, "certificate in the session")
+    html = SS.report_html(st.session, {})
+    check(("verified with" in html or "đã kiểm tra với" in html) and "34461A" in html, "report shows the DMM certificate")
+    corr = st.loop_correction(0, np.array([1000.0, 10000.0]))
+    check(corr is not None and np.all(np.abs(corr) < 0.1), "loop correction available for response curves")
+    dm.shutdown()
+    check(not st.engine.loopback and st.engine.ysplit is None, "demo cabling restored")
+
+    # ---- updates: header button, status, release badge, session kept before an update (no network)
+    from atc import updater as _upd
+    from atc.i18n import L as _L
+    upd = w.updates
+    check(_L("Kiểm tra", "Check") in upd.button.text() and w.p_log.b_update.isEnabled(), "update button in header + Log page")
+    upd._checked(None, None, False)
+    check(_L("mới nhất", "latest") in w.p_log.upd_lbl.text(), "up-to-date status")
+    st.settings.setValue("update/skip", "9.0.0")                      # don't open the modal window in the test
+    rel = _upd.Release("9.0.0", "v9.0.0", "- new", "https://github.com/x", "2026-12-07",
+                       [_upd.Asset("AnalogTapeCalibrator-9.0.0-macOS-Universal.zip", "https://github.com/x/a.zip"),
+                        _upd.Asset("AnalogTapeCalibrator-9.0.0-Windows-Setup.exe", "https://github.com/x/a.exe")])
+    upd._checked(rel, None, False)
+    check("9.0.0" in upd.button.text() and upd.release is rel, "update badge shows the new version")
+    st.session.record("rep_level", "Repro level", "dB", [0.1, 0.2], True)
+    sp = upd.save_open_measurements("9.0.0")
+    check(sp is not None and sp.exists() and SS.Session.load(sp).records["rep_level"].after == [0.1, 0.2],
+          "open session saved before an update")
+    sp.unlink()
+
+    bad = [m for m in logs if any(m.startswith(k + ":") for k in wiz.panels)]
+    check(not bad, f"no panel errors: {bad[:3]}")
+    w.close()
+    st.shutdown()
+    print(f"GUI {lang}: {n} checks passed")
+    return 0
+
+
+if __name__ == "__main__":
+    if len(sys.argv) > 1:
+        sys.exit(run(sys.argv[1]))
+    rc = 0
+    for lang in ("en", "vi"):
+        r = subprocess.run([sys.executable, os.path.abspath(__file__), lang])
+        rc |= r.returncode
+    sys.exit(rc)

@@ -1,0 +1,20 @@
+# Python
+__pycache__/
+*.pyc
+# virtual environments / private Pythons (made by the build scripts)
+.venv*/
+.python-*/
+.wheels-*/
+# build output
+build/
+dist/
+release/
+*.spec
+*.dmg
+*.zip
+*.exe
+*.tar.gz
+*.AppImage
+*.log
+# macOS / misc
+.DS_Store

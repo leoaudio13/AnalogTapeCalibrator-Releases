@@ -1,0 +1,62 @@
+# AnalogTapeCalibrator — changelog
+
+## Unreleased
+- The source code is public under the GNU GPL v3.0.
+- Linux: build and run from source with `build_linux.sh` (JACK / PipeWire and ALSA drivers listed first on Linux).
+- The updater explains how to update when the app runs from source.
+
+## 0.4.1 (2026-12-07)
+- Smaller, cleaner icon files (embedded image metadata removed). No other changes.
+
+## 0.4.0 (2026-12-07)
+Trust your interface: calibrate it with a DMM, match its channels, and fit a pad when it can't take studio levels.
+- **Calibrate with a DMM** (Level calibration → C2): a guided calibration with a 5½-digit true-RMS meter.
+  - Every output is measured under its real load at a level chosen to read ≈ 0.9 V (top of the 1 V range, where the
+    meter is most accurate), with a second reading at −10 dB as a linearity check.
+  - The inputs are calibrated from those outputs by loopback.
+  - A self-check measures flatness 20 Hz – 20 kHz, THD and the noise floor.
+  - The result is a **certificate tied to the interface** (meter, serial, date, every channel). It is printed in
+    every alignment report, comes back automatically when you reconnect that interface, and is flagged for a
+    re-check after 180 days.
+  - The interface's own out→in response is removed from record → repro response curves.
+- **Any calibration tape**: MRL, STL, JRF, DIN (BASF / Agfa / EMTEC), Ampex, Studer or your own reference — a
+  maker field instead of "MRL" everywhere. DIN tapes default to DIN fluxivity (G320).
+- **Relative to the calibration tape** (Level calibration → A) for when there is no DMM: in Repro level, set the
+  reference track by your console meter (or keep it if it is already right) and press *Use as reference*; every
+  other reading follows from the calibration tape.
+- **Channel match with a Y-cable** (Level calibration → B): pink noise from one output into every input; the app
+  measures each input's level and delay against the reference input and corrects every reading (meters, XY, phase,
+  azimuth, response, programs). An interface whose inputs differ by 0.4 dB or one sample no longer shows up as a
+  level or azimuth error on the machine (one sample = 75° at 10 kHz).
+- **Input pad** setting (−6 / −10 / −20 dB or custom) and a **headroom check**: the app tells you when your
+  interface would clip at the levels the MOL test needs (≈ OL + 16 dB) and how much pad to fit. A live
+  "input clipping" warning appears in the level steps.
+- Loopback works both ways: calibrate an input from an output, or an output from an input (needed in relative
+  mode so the app still sends exactly OL into the machine), optionally through the pad / adapter CAL input.
+- The report lists the level reference, pad and channel match.
+- Demo machine: "Interface channel mismatch" switch to try the channel match.
+- Fixed: fractional-octave smoothing counted out-of-band bins as 0 dB, which bent response curves near their
+  band edges; a silent input could stop the live analysis.
+
+## 0.2.0 (2026-12-07)
+- Check for updates and update automatically: the app checks GitHub Releases 6 s after it starts and then every
+  12 h (can be switched off), shows what's new, downloads the new version, verifies its SHA-256 checksum, closes,
+  installs it and opens again. Settings, machine, tapes and level calibration are kept; an open alignment session
+  is saved to Documents/AnalogTapeCalibrator/Sessions first.
+- Where to find it: "⟳ Check for updates" in the header (becomes "⬆ Update X.Y.Z" when a new version exists),
+  the "Log · Updates" page, and on macOS Help → Check for Updates….
+- macOS release files are now named …-macOS-Universal.dmg / .zip.
+- Copies older than 0.2.0 have no updater: install 0.2.0 once by hand.
+
+## 0.1.1 (2026-12-07)
+- Faster live graphics: meters, XY and phase now update 20 times per second from a 0.17 s analysis window
+  (was 10 per second from 0.34 s); low tones (< 150 Hz) still use the long window for frequency resolution.
+- Record → repro live response (pink noise): 0.34 s noise period and 10 updates per second (was 1.4 s and 4 per
+  second) with light smoothing between updates, so the curve follows the Record HF / LF pots almost immediately.
+- Faster fractional-octave smoothing of response and phase curves.
+
+## 0.1.0 (2026-12-07)
+- First public beta: alignment wizard (Repro, Record, report), frequency response + phase (XY or phase response),
+  speed & flutter, bias / overbias, record-then-play programs for 2-head machines, multitrack, Demo machine.
+
+Clarity Productions — *Engineered for Clarity.*
