@@ -16,11 +16,17 @@ By Clarity Productions — *Engineered for Clarity.*
 |---|---|
 | `AnalogTapeCalibrator-X.Y.Z-macOS-Universal.dmg` | macOS 12 or newer — one app for Apple Silicon and Intel Macs |
 | `AnalogTapeCalibrator-X.Y.Z-Windows-Setup.exe` | Windows 10 / 11 — installer with uninstaller, no admin rights needed |
-| Linux | build from source (below) — takes a few minutes |
+| `AnalogTapeCalibrator-X.Y.Z-Linux-x86_64.tar.gz` | Linux on PCs (Ubuntu 22.04+, Debian 12+, Fedora, Arch …) |
+| `AnalogTapeCalibrator-X.Y.Z-Linux-aarch64.tar.gz` | Linux on ARM (Raspberry Pi 4 / 5 with a 64-bit OS …) |
 
 The Windows installer is not code-signed yet: if SmartScreen appears, click **More info → Run anyway**.
 On a Mac, the first start may need right-click → **Open**. Mac and Windows copies update themselves
 (⟳ Check for updates in the header).
+
+**Linux:** install PortAudio and the Qt helpers once
+(`sudo apt install libportaudio2 libxcb-cursor0 libxkbcommon-x11-0 libegl1` — Fedora: `portaudio xcb-util-cursor`),
+then unpack the `.tar.gz` and run `./AnalogTapeCalibrator/AnalogTapeCalibrator`, or `./AnalogTapeCalibrator/install.sh`
+for a menu entry. The app tells you when a new version is out; download it from the release page.
 
 ## What it does
 

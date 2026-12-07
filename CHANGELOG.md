@@ -2,7 +2,8 @@
 
 ## Unreleased
 - The source code is public under the GNU GPL v3.0.
-- Linux: build and run from source with `build_linux.sh` (JACK / PipeWire and ALSA drivers listed first on Linux).
+- Linux: ready-made packages for x86_64 and aarch64 (`…-Linux-<arch>.tar.gz`) on every release, or build and run from
+  source with `build_linux.sh` (JACK / PipeWire and ALSA drivers listed first on Linux).
 - The updater explains how to update when the app runs from source.
 
 ## 0.4.1 (2026-12-07)

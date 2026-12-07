@@ -1,15 +1,34 @@
-# Linux check: core + GUI tests (demo tape machine, no audio hardware) and a test build of the Linux tarball.
+# Linux packages for AnalogTapeCalibrator — Clarity Productions, Engineered for Clarity.
+# Every push / pull request: core + GUI tests (demo tape machine, no audio hardware) and a test build.
+# Every published release: builds x86_64 + aarch64 from the release tag and attaches
+#   AnalogTapeCalibrator-X.Y.Z-Linux-<arch>.tar.gz to the release, with their checksums added to SHA256SUMS.txt.
+# Built on Ubuntu 22.04 (glibc 2.35) so the packages also run on older distributions.
 name: Linux build
 on:
   push:
     branches: [main]
   pull_request:
+  release:
+    types: [published]
   workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to attach the Linux packages to (e.g. v0.4.1). Empty = only build and test."
+        required: false
+        default: ""
+permissions:
+  contents: write
 jobs:
-  linux:
-    runs-on: ubuntu-24.04
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-22.04, ubuntu-22.04-arm]
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.release.tag_name || inputs.tag || github.ref }}
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -19,5 +38,32 @@ jobs:
         run: PYTHON=python bash build_linux.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: AnalogTapeCalibrator-Linux-x86_64
+          name: linux-${{ matrix.runner }}
           path: AnalogTapeCalibrator-*-Linux-*.tar.gz
+          if-no-files-found: error
+
+  attach:
+    needs: build
+    if: ${{ !cancelled() && (github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && inputs.tag != '')) }}
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Attach the Linux packages and update SHA256SUMS.txt
+        run: |
+          set -e
+          ls -la dist
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -p SHA256SUMS.txt -D . || touch SHA256SUMS.txt
+          for f in dist/*.tar.gz; do
+            n="$(basename "$f")"
+            grep -v "  $n\$" SHA256SUMS.txt > sums.tmp || true
+            (cd dist && sha256sum "$n") >> sums.tmp
+            mv sums.tmp SHA256SUMS.txt
+          done
+          cat SHA256SUMS.txt
+          gh release upload "$TAG" dist/*.tar.gz SHA256SUMS.txt --clobber -R "$GITHUB_REPOSITORY"
