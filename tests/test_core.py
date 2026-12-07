@@ -479,4 +479,10 @@ def t_updater():
 t_updater()
 ok(updater.RELEASES_REPO == "leoaudio13/AnalogTapeCalibrator-Releases", "releases repo")
 
+from atc import machines  # noqa: E402
+_names = [m.name for m in machines.MACHINES]
+ok(machines.MACHINES == sorted(machines.MACHINES, key=machines.sort_key) and _names[0].startswith("3M")
+   and all(m.category == "custom" for m in machines.MACHINES[-3:]), "machine list A–Z, Generic last")
+ok(_names.index("Otari MTR-90 (I–III)") < _names.index("Otari MTR-100"), "machine numbers sort numerically")
+
 print(f"OK — {N} checks passed")

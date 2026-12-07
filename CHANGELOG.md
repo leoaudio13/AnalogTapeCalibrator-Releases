@@ -5,6 +5,8 @@
 - Linux: ready-made packages for x86_64 and aarch64 (`…-Linux-<arch>.tar.gz`) on every release, or build and run from
   source with `build_linux.sh` (JACK / PipeWire and ALSA drivers listed first on Linux).
 - The updater explains how to update when the app runs from source.
+- The machine list is sorted A–Z by brand and model (numbers in numeric order, Generic entries last), in the set-up
+  step and in the reference library.
 
 ## 0.4.1 (2026-12-07)
 - Smaller, cleaner icon files (embedded image metadata removed). No other changes.

@@ -19,6 +19,18 @@ from .widgets import PhasePane, sgn, track_color
 from .wizard_panels import FlutterPanel, ResponsePanel
 
 
+
+class _OrderedItem(QTableWidgetItem):
+    """Machine-name cell: sorts in the library's A–Z order (numbers numeric, Generic last), not plain text order."""
+
+    def __init__(self, text: str, order: int):
+        super().__init__(text)
+        self._order = order
+
+    def __lt__(self, other):
+        o = getattr(other, "_order", None)
+        return self._order < o if o is not None else super().__lt__(other)
+
 class _Shim:
     """Lets wizard panels live on a normal page (no demo following, no step list)."""
 
@@ -273,11 +285,12 @@ class LibraryPage(QWidget):
                     {"3": "3", "2": "2", "play": L("chỉ phát", "play only")}[m.heads],
                     "+4 dBu" if m.io == "+4" else "−10 dBV", L(m.note_vi, m.note_en)]
             for k, val in enumerate(vals):
-                t.setItem(i, k, QTableWidgetItem(val))
+                t.setItem(i, k, _OrderedItem(val, i) if k == 0 else QTableWidgetItem(val))
         t.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
         t.horizontalHeader().setStretchLastSection(True)
         t.verticalHeader().setVisible(False)
         t.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        t.horizontalHeader().setSortIndicator(0, Qt.SortOrder.AscendingOrder)   # open A–Z (Qt's default is Z–A)
         t.setSortingEnabled(True)
         tabs.addTab(t, L("Máy băng", "Tape machines"))
         # MRL

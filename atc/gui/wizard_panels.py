@@ -98,10 +98,8 @@ class MachinePanel(StepPanel):
         c1, v1 = card()
         v1.addWidget(section(L("Máy", "Machine")))
         self.machine = QComboBox()
-        for cat, (vi, en) in machines.CATEGORIES.items():
-            for m in machines.MACHINES:
-                if m.category == cat:
-                    self.machine.addItem(f"{m.name}  ·  {L(vi, en)}", m.key)
+        for m in machines.MACHINES:                          # A–Z (Generic last), group shown after the name
+            self.machine.addItem(f"{m.name}  ·  {L(*machines.CATEGORIES[m.category])}", m.key)
         v1.addWidget(row(L("Máy", "Machine"), self.machine))
         self.serial = QLineEdit()
         self.serial.setPlaceholderText(L("số serial / tên máy trong studio", "serial no. / studio name"))

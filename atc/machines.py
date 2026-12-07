@@ -1,6 +1,7 @@
 """Library of tape machines that are still in use (studios, mastering, audiophiles) — defaults are editable (⚠)."""
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 
 
@@ -115,6 +116,14 @@ MACHINES: list[Machine] = [
       heads="2"),
     M("generic_play", "Generic", "Playback-only deck", "custom", ["q_2t_nab"], [3.75, 7.5, 15, 30], PRO_EQ, heads="play"),
 ]
+
+
+def sort_key(m: Machine) -> tuple:
+    """A–Z by brand and model, numbers in numeric order (MTR-10 < MTR-15 < MTR-90 < MTR-100); Generic entries last."""
+    return (m.category == "custom", [int(t) if t.isdigit() else t.casefold() for t in re.split(r"(\d+)", m.name)])
+
+
+MACHINES.sort(key=sort_key)
 BY_KEY = {m.key: m for m in MACHINES}
 CATEGORIES = {"new": ("Máy mới đang sản xuất", "Currently manufactured"),
               "studio": ("Studio · mastering 2-track", "Studio · 2-track mastering"),
