@@ -107,6 +107,7 @@ class DmmCalWidget(QWidget):
         self.b_save.clicked.connect(self._save)
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
+        self._timer.timeout.connect(self._fire)
         self._stage = ""
         self._noise = None
         self.build_rows()
@@ -335,12 +336,14 @@ class DmmCalWidget(QWidget):
         self.chk_res.setText("<br>".join(lines) or L("Không đo được — kiểm tra cáp.", "No result — check the cables."))
 
     def _run_later(self, ms: int, fn):
-        try:
-            self._timer.timeout.disconnect()
-        except (RuntimeError, TypeError):
-            pass
-        self._timer.timeout.connect(fn)
+        """One pending step at a time: the timer always calls the latest `fn` (no disconnect juggling)."""
+        self._pending = fn
         self._timer.start(ms)
+
+    def _fire(self):
+        fn, self._pending = getattr(self, "_pending", None), None
+        if fn is not None:
+            fn()
 
     # ------------------------------------------------------------------ save
     def _save(self):

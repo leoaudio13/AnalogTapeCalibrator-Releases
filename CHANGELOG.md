@@ -1,5 +1,22 @@
 # AnalogTapeCalibrator — changelog
 
+## 0.4.2 (2026-12-08)
+- **More machines:** Studer A62, B62 and C37; Telefunken M5 / M5A, M5B / M5C, M10 / M10A, M15 and Magnetophon T9;
+  Philips EL3500 / EL3501 / EL3503, N4520 and N4522; ABE AG30 / AG31 and WG30 / WG31 (playback only). Speeds and
+  EQ vary by version on these older machines: check the plate or the manual (notes in the set-up step).
+- **Much smoother live screens**, measured on a full-screen 4K Retina window:
+  - Live readouts no longer make the whole window lay itself out again on every update. In the azimuth steps the
+    window used to stall ≈ 90 ms per update (≈ 10 updates/s); it now stalls ≈ 2 ms and runs the full 20 updates/s.
+    Turning the azimuth screw shows on screen in ≈ 0.13 s. In Record response (pink noise) the stall went from
+    ≈ 180 ms to ≈ 1 ms.
+  - The XY scope draws noise ≈ 30× faster (79 → 2.7 ms per frame); the response plot 30 → 2.4 ms.
+  - Response and phase plots keep their grid in a cached image and only draw the curves; curves are thinned to
+    the screen's pixels, and parts far outside the view are skipped. On Retina screens curves are drawn without
+    edge smoothing (invisible at that pixel density, ≈ 6× faster).
+- **Record response (pink noise) reacts faster:** each update uses the latest noise period, so a turn of the Record
+  HF / LF pot shows within about half a second (was over a second).
+- Telefunken M15A is listed with the other Telefunken machines.
+
 ## 0.4.1 (2026-12-08)
 - The source code is public under the GNU GPL v3.0.
 - Linux: ready-made packages for x86_64 and aarch64 (`…-Linux-<arch>.tar.gz`) on every release, or build and run from

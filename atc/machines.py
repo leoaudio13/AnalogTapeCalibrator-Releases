@@ -71,7 +71,63 @@ MACHINES: list[Machine] = [
     M("mci_jh110", "MCI", "JH-110 (A/B/C)", "studio", Q2 + ["h_2t", "h_4t", "i_8t"], [7.5, 15, 30], PRO_EQ),
     M("3m_m79", "3M", "M79 / M56 / M23 / M64", "studio", ["q_2t_nab", "h_4t", "i_8t", "t_16t", "t_24t"], [7.5, 15, 30], PRO_EQ),
     M("scully_280", "Scully", "280 / 280B", "studio", ["q_full", "q_2t_nab", "h_4t"], [7.5, 15], ["NAB"]),
-    M("telefunken_m15a", "Telefunken / AEG", "M15A", "studio", ["q_full", "q_2t_din"], [7.5, 15, 30], ["IEC1", "AES"]),
+    M("telefunken_m15a", "Telefunken", "M15A", "studio", ["q_full", "q_2t_din"], [7.5, 15, 30], ["IEC1", "AES"],
+      en="AEG-Telefunken. CCIR as standard; NAB amplifier boards existed.",
+      vi="AEG-Telefunken. Chuẩn CCIR; có bo mạch NAB."),
+    M("telefunken_m15", "Telefunken", "M15", "studio", ["q_full", "q_2t_din"], [7.5, 15, 30], ["IEC1", "AES"],
+      en="1971 predecessor of the M15A. Speed pair 7½/15 or 15/30 by version; CCIR as standard (NAB boards existed).",
+      vi="Đời trước M15A (1971). Cặp tốc độ 7½/15 hoặc 15/30 tùy bản; chuẩn CCIR (có bo NAB)."),
+    M("telefunken_m10", "Telefunken", "M10 / M10A", "studio", ["q_full", "q_2t_din"], [7.5, 15, 30], ["IEC1", "AES"],
+      en="Speed pair 7½/15 (R89) or 15/30 (R89a); tube electronics on early units, later solid-state. Tapes made "
+         "before 1966 at 7½ ips may use the old 100 µs CCIR curve.",
+      vi="Cặp tốc độ 7½/15 (R89) hoặc 15/30 (R89a); bản đầu dùng đèn, sau bán dẫn. Băng ghi trước 1966 ở 7½ ips "
+         "có thể dùng đường CCIR cũ 100 µs."),
+    M("telefunken_m5a", "Telefunken", "M5 / M5A (tube)", "studio", ["q_full", "q_2t_din"], [7.5, 15, 30], ["IEC1", "AES"],
+      en="Tube broadcast machine (1954–). M5: three speeds; M5A: a pair, 15/30 or 7½/15. Check the head block "
+         "(full-track or 2-track).",
+      vi="Máy phát thanh dùng đèn (1954–). M5: 3 tốc độ; M5A: một cặp 15/30 hoặc 7½/15. Kiểm tra khối đầu "
+         "(full-track hay 2-track)."),
+    M("telefunken_m5b", "Telefunken", "M5B / M5C", "studio", ["q_full", "q_2t_din"], [7.5, 15, 30], ["IEC1", "AES"],
+      en="Solid-state successors of the M5A; same transport. Speed pair 7½/15 or 15/30 by version.",
+      vi="Bản bán dẫn kế tiếp M5A; cùng cơ cấu. Cặp tốc độ 7½/15 hoặc 15/30 tùy bản."),
+    M("telefunken_t9", "Telefunken", "Magnetophon T9 (T9A / T9U)", "studio", ["q_full"], [7.5, 15, 30], ["IEC1", "AES"],
+      en="1950s tube machine. T9A: 7½/15 ips; T9U: 15/30 ips. Original tapes may follow pre-1966 CCIR curves "
+         "(100 µs at 7½ ips).",
+      vi="Máy đèn thập niên 1950. T9A: 7½/15 ips; T9U: 15/30 ips. Băng gốc có thể theo đường CCIR trước 1966 "
+         "(100 µs ở 7½ ips)."),
+    M("studer_c37", "Studer", "C37 (tube)", "studio", ["q_full", "q_2t_din", "q_2t_nab"], [7.5, 15, 30], PRO_EQ,
+      en="Tube studio machine (1960–). Speed pair 7½/15 on most units (15/30 versions exist); CCIR or NAB by the "
+         "installed equalisers.",
+      vi="Máy studio dùng đèn (1960–). Đa số cặp 7½/15 (có bản 15/30); CCIR hoặc NAB theo bộ EQ lắp trong máy."),
+    M("studer_a62", "Studer", "A62", "studio", ["q_full", "q_2t_din", "q_2t_nab"], [3.75, 7.5, 15], ["IEC1", "NAB"],
+      en="Transistorised (1964–72) with plug-in equalisers: CCIR or NAB depends on the cards fitted. Two speeds, "
+         "usually 7½/15.",
+      vi="Bán dẫn (1964–72), EQ dạng card cắm: CCIR hay NAB tùy card lắp. 2 tốc độ, thường 7½/15."),
+    M("studer_b62", "Studer", "B62", "studio", ["q_full", "q_2t_din", "q_2t_nab"], [3.75, 7.5, 15], ["IEC1", "NAB"],
+      en="Compact studio machine (1972–82), two speeds (usually 7½/15). CCIR or NAB by version.",
+      vi="Máy studio gọn (1972–82), 2 tốc độ (thường 7½/15). CCIR hoặc NAB tùy bản."),
+    M("philips_el3501", "Philips", "EL3500 / EL3501 / EL3503", "studio", ["q_full", "q_2t_din"], [7.5, 15],
+      ["IEC1", "NAB"],
+      en="Tube studio machines (late 1950s–60s), 7½/15 ips. The EL3501 has a NAB/IEC switch for record and playback.",
+      vi="Máy studio dùng đèn (cuối 1950–1960), 7½/15 ips. EL3501 có công tắc NAB/IEC cho ghi và phát."),
+    M("philips_n4520", "Philips", "N4520", "audiophile", ["q_4t"], [3.75, 7.5, 15], ["NAB", "IEC1"], io="-10",
+      en="4-track, three speeds. The NAB/IEC switch only changes the curve at 15 ips; 3¾ and 7½ ips use "
+         "3180 + 90 / 50 µs in both positions.",
+      vi="4-track, 3 tốc độ. Công tắc NAB/IEC chỉ đổi đường cong ở 15 ips; 3¾ và 7½ ips dùng 3180 + 90 / 50 µs "
+         "ở cả hai vị trí."),
+    M("philips_n4522", "Philips", "N4522", "audiophile", ["q_2t_din"], [3.75, 7.5, 15], ["NAB", "IEC1"], io="-10",
+      en="2-track version of the N4520. The NAB/IEC switch only changes the curve at 15 ips; 3¾ and 7½ ips use "
+         "3180 + 90 / 50 µs in both positions.",
+      vi="Bản 2-track của N4520. Công tắc NAB/IEC chỉ đổi đường cong ở 15 ips; 3¾ và 7½ ips dùng 3180 + 90 / 50 µs "
+         "ở cả hai vị trí."),
+    M("abe_ag30", "ABE", "AG30 / AG31", "studio", ["q_full", "q_2t_din"], [7.5, 15], ["IEC1"],
+      en="Telefunken-group broadcast recorder, 7½/15 ips, CCIR. Electronics related to the M15.",
+      vi="Máy ghi phát thanh của nhóm Telefunken, 7½/15 ips, CCIR. Mạch gần với M15."),
+    M("abe_wg30", "ABE", "WG30 / WG31", "studio", ["q_full", "q_2t_din"], [7.5, 15], ["IEC1"], heads="play",
+      en="Portable playback machine (Telefunken group), 7½/15 ips, CCIR; same playback board and heads as the M15. "
+         "Mono and stereo versions: only the Repro steps apply.",
+      vi="Máy phát xách tay (nhóm Telefunken), 7½/15 ips, CCIR; cùng bo phát và đầu từ với M15. Có bản mono và "
+         "stereo: chỉ chạy các bước Repro."),
     M("nagra_ivs", "Nagra", "IV-S / T-Audio", "studio", ["q_2t_din"], [3.75, 7.5, 15], ["NAB", "IEC1"]),
     M("tascam_br20", "Tascam", "BR-20", "studio", ["q_2t_nab"], [7.5, 15], ["NAB", "IEC1"]),
     M("tascam_32", "Tascam", "32 / 22-2", "audiophile", ["q_2t_nab"], [7.5, 15], ["NAB"], io="-10"),

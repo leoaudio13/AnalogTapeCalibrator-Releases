@@ -8,12 +8,16 @@ from dataclasses import dataclass
 
 import numpy as np
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen
+from PySide6.QtGui import QColor, QFont, QPainter, QPen, QPixmap, QPolygonF
 from PySide6.QtWidgets import QSizePolicy, QWidget
 
 from . import theme
 
 ML, MR, MT, MB = 54, 12, 10, 24
+# Curves: antialiased on standard screens; on Retina / HiDPI (≥ 2×) they are drawn aliased — the steps are half a
+# point and invisible there, while antialiased stroking measured ≈ 6× slower (13 ms vs 2 ms for two live curves on a
+# full-screen 4K window). "normal" / "aliased" force one or the other (benchmark).
+PEN_MODE = "auto"
 
 
 def nice_step(span: float, target: int) -> float:
@@ -73,6 +77,8 @@ class PlotView(QWidget):
         self._drag: QPointF | None = None
         self._drag_view = None
         self.user_zoomed = False
+        self._bg: QPixmap | None = None        # grid, ticks, bands, reference lines: redrawn only when they change
+        self._bg_key = None
 
     # ------------------------------------------------------------------ data
     def set_trace(self, key, x, y, color, width=1.4, dash=False, name="", wrap=False, bars=False, fill=False):
@@ -149,11 +155,20 @@ class PlotView(QWidget):
         return self.y0 + (r.bottom() - py) / r.height() * (self.y1 - self.y0)
 
     # ------------------------------------------------------------------ paint
-    def paintEvent(self, _):
-        p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        p.fillRect(self.rect(), QColor(theme.PANEL))
+    def _background(self) -> QPixmap:
+        """Panel, plot area, bands, grid, tick labels and reference lines, cached as a pixmap (at the screen's pixel
+        ratio) until the size, the view or one of those inputs changes: each live update then only draws the curves."""
         r = self.plot_rect()
+        dpr = self.devicePixelRatioF()
+        key = (self.width(), self.height(), dpr, self.x0, self.x1, self.y0, self.y1, self.xlog, self.y_unit,
+               tuple(self.y_ticks) if self.y_ticks is not None else None, tuple(self.hlines), tuple(self.bands))
+        if self._bg is not None and key == self._bg_key:
+            return self._bg
+        pm = QPixmap(max(1, int(self.width() * dpr)), max(1, int(self.height() * dpr)))
+        pm.setDevicePixelRatio(dpr)
+        p = QPainter(pm)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        p.fillRect(QRectF(0, 0, self.width(), self.height()), QColor(theme.PANEL))
         p.fillRect(r, QColor(theme.PLOT_BG))
         fs = QFont(self.font())
         fs.setPixelSize(11)
@@ -213,8 +228,73 @@ class PlotView(QWidget):
                 p.setPen(QPen(QColor(col), 1, Qt.PenStyle.DashLine))
                 y = float(self.fy(yv))
                 p.drawLine(QPointF(r.left(), y), QPointF(r.right(), y))
+        p.end()
+        self._bg, self._bg_key = pm, key
+        return pm
+
+    def _polylines(self, t: Trace, r: QRectF) -> list[QPolygonF]:
+        """Screen polylines for a trace: split at gaps (NaN) and phase wraps, cut to the visible x range and thinned
+        to at most a few points per pixel column (keeping each column's extremes) — numpy, no per-point Python."""
+        x = np.asarray(t.x, float)
+        y = np.asarray(t.y, float)
+        xs = np.asarray(self.fx(x), float)
+        ys = np.asarray(self.fy(y), float)
+        ok = np.isfinite(y) & np.isfinite(xs)
+        brk = ~ok
+        if t.wrap and len(y) > 1:
+            jump = np.zeros(len(y), bool)
+            jump[1:] = np.abs(np.diff(np.where(ok, y, 0.0))) > 180
+            brk |= jump
+        # visible x range (+ one point either side so lines reach the edge)
+        vis = (xs >= r.left() - 1) & (xs <= r.right() + 1)
+        vis = vis | np.roll(vis, 1) | np.roll(vis, -1)
+        ys = np.clip(ys, r.top() - 2 * r.height(), r.bottom() + 2 * r.height())
+        seg = np.cumsum(brk)                       # segment id changes at every break point
+        keep = ok & vis
+        out: list[QPolygonF] = []
+        if not np.any(keep):
+            return out
+        idx = np.nonzero(keep)[0]
+        sid = seg[idx]
+        cuts = np.nonzero(np.diff(sid) | (np.diff(idx) > 1))[0] + 1
+        above = ys < r.top() - 2
+        below = ys > r.bottom() + 2
+        for part in np.split(idx, cuts):
+            if len(part) < 2:
+                continue
+            # drop segments lying wholly above or below the plot: stroking long off-screen lines (a response far
+            # outside the ±dB range) cost ≈ 10 ms per curve on a large Retina window
+            a, b = part[:-1], part[1:]
+            vis_seg = ~((above[a] & above[b]) | (below[a] & below[b]))
+            if not np.any(vis_seg):
+                continue
+            edges = np.diff(np.r_[0, vis_seg.astype(np.int8), 0])
+            for s0, s1 in zip(np.nonzero(edges == 1)[0], np.nonzero(edges == -1)[0]):
+                run = part[s0:s1 + 1]               # points of visible segments s0 … s1-1
+                px, py = xs[run], ys[run]
+                if len(run) > 3 * r.width():
+                    col = np.floor(px).astype(np.int64)
+                    starts = np.r_[0, np.nonzero(np.diff(col))[0] + 1]
+                    mn = np.minimum.reduceat(py, starts)
+                    mx = np.maximum.reduceat(py, starts)
+                    cx = px[starts]
+                    px = np.column_stack([cx, cx]).ravel()
+                    py = np.column_stack([mn, mx]).ravel()
+                out.append(QPolygonF([QPointF(u, v) for u, v in zip(px.tolist(), py.tolist())]))
+        return out
+
+    # ------------------------------------------------------------------ paint
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.drawPixmap(0, 0, self._background())
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        r = self.plot_rect()
+        fs = QFont(self.font())
+        fs.setPixelSize(11)
+        p.setFont(fs)
 
         # traces
+        aa = PEN_MODE == "normal" or (PEN_MODE == "auto" and self.devicePixelRatioF() < 2)
         p.save()
         p.setClipRect(r)
         for key in self.order:
@@ -226,36 +306,12 @@ class PlotView(QWidget):
                 continue
             pen = QPen(t.color, t.width)
             pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+            p.setRenderHint(QPainter.RenderHint.Antialiasing, aa)
             if t.dash:
                 pen.setStyle(Qt.PenStyle.DashLine)
             p.setPen(pen)
-            xs = self.fx(t.x)
-            ys = self.fy(t.y)
-            path = QPainterPath()
-            started = False
-            prev = None
-            # light decimation: skip points closer than 0.5 px horizontally
-            lastx = -1e9
-            for i in range(len(xs)):
-                yv = t.y[i]
-                if not np.isfinite(yv) or not np.isfinite(xs[i]):
-                    started = False
-                    prev = None
-                    continue
-                if t.wrap and prev is not None and abs(yv - prev) > 180:
-                    started = False
-                x, y = float(xs[i]), float(ys[i])
-                if started and x - lastx < 0.5 and i < len(xs) - 1:
-                    prev = yv
-                    continue
-                if not started:
-                    path.moveTo(x, y)
-                    started = True
-                else:
-                    path.lineTo(x, y)
-                lastx = x
-                prev = yv
-            p.drawPath(path)
+            for poly in self._polylines(t, r):
+                p.drawPolyline(poly)
         # markers
         for xv, col, label in self.markers:
             if not (self.x0 <= xv <= self.x1):
@@ -264,6 +320,7 @@ class PlotView(QWidget):
             p.setPen(QPen(QColor(col), 1.2, Qt.PenStyle.DashLine))
             p.drawLine(QPointF(x, r.top()), QPointF(x, r.bottom()))
         p.restore()
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         # marker labels (stacked so they don't overlap)
         used: list[QRectF] = []
         for xv, col, label in self.markers:

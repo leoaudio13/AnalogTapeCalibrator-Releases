@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QHBoxLay
 from .. import APP_NAME, AUTHOR, COMPANY, SLOGAN, VERSION, audio, machines, standards as S, tapes
 from ..i18n import L
 from . import theme
-from .common import card, combo, dbl_spin, hint, int_spin, open_folder, row, section
+from .common import LiveText, card, combo, dbl_spin, hint, int_spin, open_folder, row, section
 from .plots import LevelMeter
 from .state import AppState
 from .widgets import PhasePane, sgn, track_color
@@ -118,9 +118,7 @@ class MetersPage(QWidget):
         root = QHBoxLayout(self)
         root.setContentsMargins(16, 14, 16, 14)
         left = QVBoxLayout()
-        self.head = QLabel()
-        self.head.setObjectName("Readout")
-        self.head.setTextFormat(Qt.TextFormat.RichText)
+        self.head = LiveText("", lines=1, boxed=True)
         left.addWidget(self.head)
         self.table = QTableWidget(0, 7)
         self.table.setHorizontalHeaderLabels(["Track", "dBu", "VU (re OL)", "dBFS", "THD %", "H3 %", "Phase °"])

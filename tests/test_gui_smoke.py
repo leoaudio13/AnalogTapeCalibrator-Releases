@@ -250,6 +250,20 @@ def run(lang: str) -> int:
     html = SS.report_html(st.session, {})
     check("Engineered for Clarity." in html, "report slogan")
 
+    # ---- plot drawing: off-screen segments are skipped, long traces are thinned to the pixel grid
+    if not fake:
+        from atc.gui.plots import PlotView
+        pv = PlotView(True, (20, 20000), (-6, 6), " dB")
+        pv.resize(600, 300)
+        f = np.geomspace(20, 20000, 5000)
+        y = np.where(f > 8000, -60.0, np.sin(f / 300.0))            # far below the ±6 dB view above 8 kHz
+        pv.set_trace("t", f, y, "#ffffff")
+        polys = pv._polylines(pv.traces["t"], pv.plot_rect())
+        npts = sum(p_.size() for p_ in polys)
+        check(polys and npts < 1300, f"plot polylines thinned / clipped ({npts} points from 5000)")
+        pv.grab()
+        check(pv._bg is not None, "plot background cached")
+
     # ---- other pages
     for i in range(w.nav.count()):
         w.nav.setCurrentRow(i)

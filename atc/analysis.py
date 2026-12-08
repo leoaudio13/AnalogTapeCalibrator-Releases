@@ -259,9 +259,10 @@ class TransferResult:
 
 
 def transfer_periodic(y: np.ndarray, ref_signal: np.ndarray, fs: float, ref_ch: int = 0, periods: int | None = None,
-                      f1: float = 20.0, f2: float = 20000.0) -> TransferResult:
+                      f1: float = 20.0, f2: float = 20000.0, latest: bool = False) -> TransferResult:
     """y: (k·P, ch) recording of a periodic excitation with period P = len(ref_signal), arbitrary start.
-    H = mean_period(Y) / X (circular), the common delay is found from the IR peak and removed (per channel)."""
+    H = mean_period(Y) / X (circular), the common delay is found from the IR peak and removed (per channel).
+    latest=True: H from the last period only (live view: reacts in one period), coherence still from all k."""
     P = len(ref_signal)
     y = np.asarray(y, float)
     if y.ndim == 1:
@@ -274,7 +275,7 @@ def transfer_periodic(y: np.ndarray, ref_signal: np.ndarray, fs: float, ref_ch: 
     freqs = np.fft.rfftfreq(P, 1 / fs)
     band = (freqs >= f1) & (freqs <= min(f2, fs * 0.45))
     Xs = np.where(band, X, 1.0)
-    H = np.where(band[:, None], Ym / Xs[:, None], 0)
+    H = np.where(band[:, None], (Ys[-1] if latest else Ym) / Xs[:, None], 0)
     # coherence across periods (1 = identical periods)
     if k > 1:
         num = np.abs(Ym) ** 2

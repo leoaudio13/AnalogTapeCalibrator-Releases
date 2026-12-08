@@ -484,5 +484,11 @@ _names = [m.name for m in machines.MACHINES]
 ok(machines.MACHINES == sorted(machines.MACHINES, key=machines.sort_key) and _names[0].startswith("3M")
    and all(m.category == "custom" for m in machines.MACHINES[-3:]), "machine list A–Z, Generic last")
 ok(_names.index("Otari MTR-90 (I–III)") < _names.index("Otari MTR-100"), "machine numbers sort numerically")
+_new = ["studer_a62", "studer_b62", "studer_c37", "telefunken_m5a", "telefunken_m5b", "telefunken_m10", "telefunken_m15",
+        "telefunken_t9", "philips_el3501", "philips_n4520", "philips_n4522", "abe_ag30", "abe_wg30"]
+ok(all(k in machines.BY_KEY for k in _new) and len(machines.BY_KEY) == len(machines.MACHINES),
+   "vintage machines added (Studer, Telefunken, Philips, ABE), unique keys")
+ok(machines.by_key("abe_wg30").heads == "play" and not machines.by_key("abe_wg30").can_record, "ABE WG30/31: playback only")
+ok(all(f in S.FORMAT_BY_KEY for m in machines.MACHINES for f in m.formats), "every machine format exists")
 
 print(f"OK — {N} checks passed")

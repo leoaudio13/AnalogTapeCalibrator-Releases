@@ -17,17 +17,14 @@ from ..i18n import L
 from ..setup import DBV_M10, volts_to_dbu
 from ..tapesim import HOLD_AZ10, HOLD_REF, hold_index_for
 from . import theme
-from .common import card, combo, dbl_spin, fmt, hint, int_spin, row, section
+from .common import LiveText, card, combo, dbl_spin, fmt, hint, int_spin, row, section
 from .plots import PlotView
 from .widgets import Capture, DeltaMeters, MeasureView, PhasePane, sgn, track_color
 
 
-def big_label(text: str = "") -> QLabel:
-    lb = QLabel(text)
-    lb.setObjectName("Readout")
-    lb.setTextFormat(Qt.TextFormat.RichText)
-    lb.setWordWrap(True)
-    return lb
+def big_label(text: str = "") -> LiveText:
+    """Boxed live readout: text changes repaint only the box, never the window (see LiveText)."""
+    return LiveText(text, lines=1, boxed=True)
 
 
 class StepPanel(QWidget):
@@ -1221,7 +1218,7 @@ class ResponsePanel(StepPanel):
         self.view = MeasureView(settings=self.state.settings, resp_range=(-6, 6))
         self.view.set_tolerance(S.TOL["response"])
         self.v.addWidget(self.view, 1)
-        self.summary = hint("")
+        self.summary = LiveText("", lines=1, muted=True, px=12)
         self.v.addWidget(self.summary)
         self.col = A.ResponseCollector(48)
         self.b_before.clicked.connect(self.view.store_ref)
@@ -1268,7 +1265,7 @@ class ResponsePanel(StepPanel):
         self.demo_record(True)
         if self.mode.currentData() == "noise":
             self._noise = self.state.play_noise(-20.0, owner="wizard")
-            self.view.set_info(L("Pink noise −20 dB re OL · cập nhật ~2 lần/s", "Pink noise −20 dB re OL · ~2 updates/s"))
+            self.view.set_info(L("Pink noise −20 dB re OL · cập nhật ~10 lần/s", "Pink noise −20 dB re OL · ~10 updates/s"))
         else:
             self._steps = S.response_freqs(self.s.ips)
             self._step_i = 0
@@ -1292,11 +1289,11 @@ class ResponsePanel(StepPanel):
         x = self.state.track_data(P * 2)
         if x is None:
             return
-        tr = A.transfer_periodic(x, src.buf, eng.fs, min(self.s.ref_track, x.shape[1] - 1), 2)
+        tr = A.transfer_periodic(x, src.buf, eng.fs, min(self.s.ref_track, x.shape[1] - 1), 2, latest=True)
         self._tf = tr
         names = self.s.track_names()
         top = S.response_freqs(self.s.ips)[-1]
-        a = 0.5                      # light smoothing between updates (≈ 0.2 s): steady but still live
+        a = 0.65                     # light smoothing between updates: steady, but a pot turn shows within ≈ ½ s
         for i in range(x.shape[1]):
             mag = A.db(tr.H[:, i])
             if self.norm.isChecked():

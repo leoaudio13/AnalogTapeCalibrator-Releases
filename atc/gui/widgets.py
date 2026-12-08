@@ -6,11 +6,12 @@ import math
 
 import numpy as np
 from PySide6.QtCore import QObject, QPointF, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen
+from PySide6.QtGui import QColor, QFont, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QSizePolicy, QSplitter, QVBoxLayout, QWidget
 
 from ..i18n import L
 from . import theme
+from .common import LiveText
 from .plots import PlotView
 
 TRACK_COLORS = ["#2EA8FF", "#FF5C8A", "#3DDC84", "#C86BFA", "#FFE14D", "#4DD0E1", "#FF7043", "#90CAF9",
@@ -139,6 +140,7 @@ class Lissajous(QWidget):
         self.x = np.zeros(0)
         self.y = np.zeros(0)
         self.label = ""
+        self.raw = False
         self.setMinimumSize(180, 180)
 
     MAX_RAW = 480
@@ -148,6 +150,7 @@ class Lissajous(QWidget):
         n = min(len(x), len(y), self.MAX_RAW)
         self.x, self.y = np.asarray(x[-n:], float), np.asarray(y[-n:], float)
         self.label = label
+        self.raw = True
         self.update()
 
     def set_tone(self, ax: float, ay: float, phase_deg: float, label: str = ""):
@@ -157,6 +160,7 @@ class Lissajous(QWidget):
         self.x = ax * np.cos(th)
         self.y = ay * np.cos(th + np.radians(phase_deg))
         self.label = label
+        self.raw = False
         self.update()
 
     def paintEvent(self, _):
@@ -176,12 +180,19 @@ class Lissajous(QWidget):
         if len(self.x) > 2:
             m = max(np.max(np.abs(self.x)), np.max(np.abs(self.y)), 1e-9)
             k = s / 2 / m * 0.92
-            path = QPainterPath()
-            path.moveTo(c.x() + self.x[0] * k, c.y() - self.y[0] * k)
-            for a, b in zip(self.x[1:], self.y[1:]):
-                path.lineTo(c.x() + a * k, c.y() - b * k)
-            p.setPen(QPen(QColor(theme.ACCENT), 1.2))
-            p.drawPath(path)
+            px = (c.x() + self.x * k).tolist()
+            py = (c.y() - self.y * k).tolist()
+            poly = QPolygonF([QPointF(a, b) for a, b in zip(px, py)])
+            if self.raw:
+                # noise / music: a dense self-crossing scribble. A thin cosmetic pen is drawn directly instead of
+                # being stroked into a filled outline (≈ 80 ms per frame on a large Retina window before)
+                pen = QPen(QColor(theme.ACCENT), 1.0)
+                pen.setCosmetic(True)
+            else:
+                pen = QPen(QColor(theme.ACCENT), 1.2)
+                pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+            p.setPen(pen)
+            p.drawPolyline(poly)
         f = QFont(self.font())
         f.setPixelSize(11)
         p.setFont(f)
@@ -301,11 +312,9 @@ class MeasureView(QWidget):
         tv.setSpacing(4)
         hdr = QHBoxLayout()
         self.t_resp = QLabel("<b>" + L("Đáp tuyến tần số", "Frequency response") + "</b>")
-        self.t_info = QLabel("")
-        self.t_info.setObjectName("Muted")
+        self.t_info = LiveText("", lines=1, muted=True, align=Qt.AlignmentFlag.AlignRight)
         hdr.addWidget(self.t_resp)
-        hdr.addStretch(1)
-        hdr.addWidget(self.t_info)
+        hdr.addWidget(self.t_info, 1)
         tv.addLayout(hdr)
         self.resp = PlotView(True, (20, 20000), resp_range, " dB")
         tv.addWidget(self.resp, 1)

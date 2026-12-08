@@ -4,10 +4,13 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QUrl
-from PySide6.QtGui import QDesktopServices
+import math
+
+from PySide6.QtCore import QRectF, QSize, Qt, QUrl
+from PySide6.QtGui import (QAbstractTextDocumentLayout, QColor, QDesktopServices, QFont, QFontMetrics, QPainter, QPalette,
+                           QPen, QTextDocument, QTextOption)
 from PySide6.QtWidgets import (QComboBox, QDoubleSpinBox, QFrame, QHBoxLayout, QLabel, QMessageBox, QScrollArea,
-                               QSpinBox, QVBoxLayout, QWidget)
+                               QSizePolicy, QSpinBox, QVBoxLayout, QWidget)
 
 from ..i18n import L
 
@@ -87,6 +90,82 @@ def hint(text: str) -> QLabel:
     lb.setWordWrap(True)
     lb.setTextFormat(Qt.TextFormat.RichText)
     return lb
+
+
+class LiveText(QWidget):
+    """Rich-text readout for values that change many times per second.
+
+    A QLabel asks the whole window to lay itself out again on every setText; with live numbers that meant a full
+    window repaint 20× a second (≈ 90 ms each on a large Retina screen). LiveText only repaints itself. Its height
+    is reserved for `lines` lines and grows (never shrinks) when a longer text needs more room."""
+
+    def __init__(self, text: str = "", lines: int = 1, boxed: bool = False, muted: bool = False, px: int = 13,
+                 align=Qt.AlignmentFlag.AlignLeft, parent=None):
+        super().__init__(parent)
+        from . import theme
+        self._theme = theme
+        self._doc = QTextDocument(self)
+        self._doc.setDocumentMargin(0)
+        f = QFont(self.font())
+        f.setPixelSize(px)
+        self._doc.setDefaultFont(f)
+        opt = QTextOption(align)
+        opt.setWrapMode(QTextOption.WrapMode.WordWrap)
+        self._doc.setDefaultTextOption(opt)
+        self._color = QColor(theme.MUTED if muted else theme.TEXT)
+        self._boxed = boxed
+        self._pad = 8 if boxed else 0
+        self._html: str | None = None
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.setFixedHeight(lines * QFontMetrics(f).lineSpacing() + 2 * self._pad + (2 if boxed else 0))
+        self.setText(text)
+
+    def text(self) -> str:
+        return self._html or ""
+
+    def setText(self, html: str):
+        html = html or ""
+        if html == self._html:
+            return
+        self._html = html
+        self._doc.setHtml(html)
+        self._fit()
+        self.update()
+
+    def _fit(self):
+        w = self.width() - 2 * self._pad - (2 if self._boxed else 0)
+        if w <= 20:
+            return
+        self._doc.setTextWidth(w)
+        need = math.ceil(self._doc.size().height()) + 2 * self._pad + (2 if self._boxed else 0)
+        if need > self.height():
+            self.setFixedHeight(need)         # rare (a warning line appears); never shrinks back → no jumping
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self._fit()
+
+    def sizeHint(self) -> QSize:
+        return QSize(240, self.height())
+
+    def minimumSizeHint(self) -> QSize:
+        return QSize(60, self.height())
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        if self._boxed:
+            p.setPen(QPen(QColor(self._theme.BORDER), 1))
+            p.setBrush(QColor(self._theme.PANEL))
+            p.drawRoundedRect(QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5), 8, 8)
+        b = 1 if self._boxed else 0
+        p.translate(self._pad + b, self._pad + b)
+        ctx = QAbstractTextDocumentLayout.PaintContext()
+        ctx.palette.setColor(QPalette.ColorRole.Text, self._color)
+        ctx.clip = QRectF(0, 0, self.width() - 2 * (self._pad + b), self.height() - 2 * (self._pad + b))
+        p.setClipRect(ctx.clip)
+        self._doc.documentLayout().draw(p, ctx)
+        p.end()
 
 
 def card() -> tuple[QFrame, QVBoxLayout]:
