@@ -56,7 +56,7 @@ class _Strip(QWidget):
         for d in dur:
             xs.append(xs[-1] + minw + free * d / tot)
         f = QFont(self.font())
-        f.setPixelSize(10)
+        f.setPixelSize(theme.px(10))
         p.setFont(f)
         for i, s in enumerate(prog):
             r = QRectF(1 + xs[i] + 1, 4, xs[i + 1] - xs[i] - 2, 26)
@@ -69,16 +69,16 @@ class _Strip(QWidget):
                 bg = QColor(theme.ACCENT)
                 bg.setAlpha(110)
             elif uses:
-                bg = QColor("#2B3442")
+                bg = QColor(theme.TL_CUR)
             else:
-                bg = QColor("#1F242C")
+                bg = QColor(theme.TL_USE)
             p.setPen(QPen(QColor(theme.ACCENT if uses else theme.BORDER), 1.6 if uses else 1))
             p.setBrush(bg)
             p.drawRoundedRect(r, 4, 4)
             txt = s.label().replace(" kHz", "k").replace(" Hz", "")
             if done:
                 txt = "✓" + txt
-            p.setPen(QColor("#0E1116" if cur and fo.active else (theme.TEXT if uses else theme.MUTED)))
+            p.setPen(QColor(theme.TL_CUR_TEXT if cur and fo.active else (theme.TEXT if uses else theme.MUTED)))
             p.drawText(r, Qt.AlignmentFlag.AlignCenter, txt)
         p.end()
 

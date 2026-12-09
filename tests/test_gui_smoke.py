@@ -181,6 +181,8 @@ def run(lang: str) -> int:
     # ---- flutter
     goto("flutter")
     fp = wiz.panel("flutter")
+    check("mrltapes.com/products/" in fp.order.text() and "mrltapes.com/pages/dealer-directory" in fp.order.text(),
+          "flutter step: MRL order + dealer links")
     fp.secs.setCurrentIndex(fp.secs.findData(5.0))
     fp._measure()
     pump(6.5)
@@ -365,7 +367,7 @@ def run(lang: str) -> int:
     pump(0.3)
     check("rec_level" not in wiz.steps and "bias" in wiz.steps, "2-head steps")
     goto("rec_resp")
-    check(wiz.stack.currentWidget() is wiz.panels["rec_resp_2h"], "2-head program panel")
+    check(wiz.stack.currentWidget() is wiz.panels["rec_resp_2h"]._host, "2-head program panel")
     prog = wiz.panels["rec_resp_2h"]
     prog._play()
     pump(1.5)
@@ -390,6 +392,16 @@ def run(lang: str) -> int:
           f"8 track meters (names {len(lpx.meters.names)}, step {wiz.cur}, tracks {st.setup.tracks}, sim {sim.tracks}, "
           f"frame ch {len(lfr.ch) if lfr is not None else None}, in_map {st.setup.in_map}, "
           f"rel {st.cal.relative}/{st.cal.rel_ready}, follow {st.setup.follow_tape}, engine {type(st.engine).__name__})")
+    # 0.7.0: full-screen meters mirror the step's meters live (8 tracks → one column; >16 → three)
+    lpx.meters.open_full()
+    pump(0.6)
+    big = lpx.meters.win.m
+    check(big in lpx.meters.mirrors and big.names == lpx.meters.names and big.deltas == lpx.meters.deltas,
+          "full-screen meters follow the step's meters")
+    check(big.columns(8) == 1 and big.columns(16) == 2 and big.columns(24) == 3 and lpx.meters.columns(24) == 1,
+          "full-screen layout: 24 tracks in three columns")
+    lpx.meters.win.close()
+    check(big not in lpx.meters.mirrors, "closing the full-screen meters stops the copy")
 
     # ---- 0.3.0: interface mismatch → channel match (Y-cable) → relative (MRL) reference
     mp.tracks.setValue(2)
@@ -480,6 +492,31 @@ def run(lang: str) -> int:
     check(corr is not None and np.all(np.abs(corr) < 0.1), "loop correction available for response curves")
     dm.shutdown()
     check(not st.engine.loopback and st.engine.ysplit is None, "demo cabling restored")
+
+    # ---- 0.7.0: Display page — theme, own colours, text size; saved and applied at start-up
+    from atc.gui import theme as _th
+    from atc.gui.display_page import configure_from as _cfg_from
+    dp = w.p_display
+    dp.preset.setCurrentIndex(dp.preset.findData("dark_hc"))
+    dp.scale.setCurrentIndex(dp.scale.findData(150))
+    check("19.8" in dp.contrast.text() or "20" in dp.contrast.text(), f"high contrast preview ({dp.contrast.text()[:80]})")
+    dp._set("text", "#FFFF00")
+    dp._set("bg", "#000080")
+    check(dp.colors()["TEXT"] == "#FFFF00" and dp.colors()["BG"] == "#000080", "own text / background colours")
+    dp.save()
+    _cfg_from(st.settings)
+    check(_th.TEXT == "#FFFF00" and _th.BG == "#000080" and _th.SCALE == 1.5 and _th.px(12) == 18 and
+          "font-size:27px" in _th.sz("<b style='font-size:18px'>x</b>") and "font-size: 18px" in _th.main_qss(),
+          "display settings applied at start-up (colours, 150 % text)")
+    asked = []
+    w.restart_with = lambda m: asked.append(m) or False
+    dp.restart = w.restart_with
+    dp.apply()
+    check(asked and str(st.settings.value("ui/theme")) == "dark_hc", "Apply saves and asks to restart")
+    dp.reset()
+    dp.save()
+    _cfg_from(st.settings)
+    check(_th.TEXT == _th.PRESETS["dark"]["TEXT"] and _th.SCALE == 1.0, "back to defaults")
 
     # ---- updates: header button, status, release badge, session kept before an update (no network)
     from atc import updater as _upd

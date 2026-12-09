@@ -32,8 +32,8 @@ def nice_step(span: float, target: int) -> float:
 
 
 LOG_TICKS = [10, 20, 30, 40, 50, 60, 80, 100, 200, 300, 400, 500, 600, 800, 1000, 2000, 3000, 4000, 5000, 6000,
-             8000, 10000, 20000, 40000]
-LOG_LABELS = {10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000}
+             8000, 10000, 20000, 30000, 40000]
+LOG_LABELS = {10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000, 40000}
 
 
 def _ticks(a: float, b: float, st: float) -> list[float]:
@@ -137,7 +137,8 @@ class PlotView(QWidget):
 
     # ------------------------------------------------------------------ geometry
     def plot_rect(self) -> QRectF:
-        return QRectF(ML, MT, max(10, self.width() - ML - MR), max(10, self.height() - MT - MB))
+        ml, mb = theme.px(ML), theme.px(MB)          # margins grow with the text size (Display page)
+        return QRectF(ml, MT, max(10, self.width() - ml - MR), max(10, self.height() - MT - mb))
 
     def _xn(self, x):
         if self.xlog:
@@ -180,7 +181,7 @@ class PlotView(QWidget):
         p.fillRect(QRectF(0, 0, self.width(), self.height()), QColor(theme.PANEL))
         p.fillRect(r, QColor(theme.PLOT_BG))
         fs = QFont(self.font())
-        fs.setPixelSize(11)
+        fs.setPixelSize(theme.px(11))
         p.setFont(fs)
 
         # bands
@@ -199,19 +200,19 @@ class PlotView(QWidget):
             for f in LOG_TICKS:
                 if self.x0 <= f <= self.x1:
                     x = float(self.fx(f))
-                    p.setPen(QPen(QColor("#30353D" if f in LOG_LABELS else theme.GRID), 1))
+                    p.setPen(QPen(QColor(theme.GRID_MAJOR if f in LOG_LABELS else theme.GRID), 1))
                     p.drawLine(QPointF(x, r.top()), QPointF(x, r.bottom()))
                     if f in LOG_LABELS or (self.x1 / self.x0 < 20):
                         p.setPen(QColor(theme.MUTED))
-                        p.drawText(QRectF(x - 24, r.bottom() + 3, 48, 16), Qt.AlignmentFlag.AlignHCenter, f_label(f))
+                        p.drawText(QRectF(x - theme.px(24), r.bottom() + 3, theme.px(48), theme.px(16)), Qt.AlignmentFlag.AlignHCenter, f_label(f))
         else:
             st = nice_step(self.x1 - self.x0, max(2, int(r.width() / 80)))
             for v in _ticks(self.x0, self.x1, st):
                 x = float(self.fx(v))
-                p.setPen(QPen(QColor(theme.GRID if abs(v) > 1e-9 else "#4A505A"), 1))
+                p.setPen(QPen(QColor(theme.GRID if abs(v) > 1e-9 else theme.ZERO), 1))
                 p.drawLine(QPointF(x, r.top()), QPointF(x, r.bottom()))
                 p.setPen(QColor(theme.MUTED))
-                p.drawText(QRectF(x - 30, r.bottom() + 3, 60, 16), Qt.AlignmentFlag.AlignHCenter, f"{v:g}")
+                p.drawText(QRectF(x - theme.px(30), r.bottom() + 3, theme.px(60), theme.px(16)), Qt.AlignmentFlag.AlignHCenter, f"{v:g}")
         # grid y
         ticks = self.y_ticks
         if ticks is None:
@@ -221,10 +222,10 @@ class PlotView(QWidget):
             if not (self.y0 - 1e-9 <= v <= self.y1 + 1e-9):
                 continue
             y = float(self.fy(v))
-            p.setPen(QPen(QColor(theme.GRID if abs(v) > 1e-9 else "#4A505A"), 1))
+            p.setPen(QPen(QColor(theme.GRID if abs(v) > 1e-9 else theme.ZERO), 1))
             p.drawLine(QPointF(r.left(), y), QPointF(r.right(), y))
             p.setPen(QColor(theme.MUTED))
-            p.drawText(QRectF(0, y - 8, ML - 6, 16), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
+            p.drawText(QRectF(0, y - theme.px(8), theme.px(ML) - 6, theme.px(16)), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
                        self.y_fmt(v) if self.y_fmt else f"{v:g}{self.y_unit}")
         for yv, col in self.hlines:
             if self.y0 <= yv <= self.y1:
@@ -293,7 +294,7 @@ class PlotView(QWidget):
         p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         r = self.plot_rect()
         fs = QFont(self.font())
-        fs.setPixelSize(11)
+        fs.setPixelSize(theme.px(11))
         p.setFont(fs)
 
         # traces
@@ -340,9 +341,10 @@ class PlotView(QWidget):
                 continue
             x = float(self.fx(xv))
             w = p.fontMetrics().horizontalAdvance(label) + 8
-            box = QRectF(min(x + 3, r.right() - w), r.top() + 4, w, 16)
+            bh = p.fontMetrics().height() + 3
+            box = QRectF(min(x + 3, r.right() - w), r.top() + 4, w, bh)
             while any(box.intersects(u) for u in used):
-                box.translate(0, 17)
+                box.translate(0, bh + 1)
             used.append(box)
             bg = QColor(theme.PLOT_BG)
             bg.setAlpha(210)
@@ -356,25 +358,26 @@ class PlotView(QWidget):
         if names:
             fm = p.fontMetrics()
             w = max(fm.horizontalAdvance(n) for n, _, _ in names) + 30
-            h = 15 * len(names) + 6
+            lh = max(15, fm.height() + 1)
+            h = lh * len(names) + 6
             box = QRectF(r.right() - w - 6, r.bottom() - h - 6 if self.title == "time" else r.top() + 6, w, h)
             bg = QColor(theme.PANEL)
             bg.setAlpha(215)
             p.fillRect(box, bg)
             for i, (n, c, dash) in enumerate(names):
-                y = box.top() + 4 + 15 * i + 7
+                y = box.top() + 4 + lh * i + lh / 2
                 pen = QPen(c, 2)
                 if dash:
                     pen.setStyle(Qt.PenStyle.DashLine)
                 p.setPen(pen)
                 p.drawLine(QPointF(box.left() + 5, y), QPointF(box.left() + 20, y))
                 p.setPen(QColor(theme.TEXT))
-                p.drawText(QRectF(box.left() + 24, y - 8, w - 26, 16), Qt.AlignmentFlag.AlignVCenter, n)
+                p.drawText(QRectF(box.left() + 24, y - lh / 2, w - 26, lh), Qt.AlignmentFlag.AlignVCenter, n)
 
         # hover readout
         if self.hover is not None and r.contains(self.hover):
             xv = self.px_to_x(self.hover.x())
-            p.setPen(QPen(QColor("#5A616B"), 1, Qt.PenStyle.DotLine))
+            p.setPen(QPen(QColor(theme.ZERO), 1, Qt.PenStyle.DotLine))
             p.drawLine(QPointF(self.hover.x(), r.top()), QPointF(self.hover.x(), r.bottom()))
             parts = [(f"{xv:,.0f} Hz" if xv >= 100 else f"{xv:.1f} Hz") if self.xlog else f"{xv:.2f} {self.x_unit}"]
             cols = [QColor(theme.TEXT)]
@@ -390,12 +393,12 @@ class PlotView(QWidget):
             x = r.left() + 6
             for s, c in zip(parts, cols):
                 p.setPen(c)
-                p.drawText(QPointF(x, r.top() + 14), s)
+                p.drawText(QPointF(x, r.top() + p.fontMetrics().ascent() + 3), s)
                 x += p.fontMetrics().horizontalAdvance(s) + 10
 
         if self.message:
             f2 = QFont(self.font())
-            f2.setPixelSize(13)
+            f2.setPixelSize(theme.px(13))
             p.setFont(f2)
             p.setPen(QColor(theme.MUTED))
             # AlignmentFlag and TextFlag are different enum types: combine their integer values
@@ -489,8 +492,8 @@ class LevelMeter(QWidget):
         self.label = label
         self.db = -120.0
         self.hold = -120.0
-        self.setMinimumHeight(18)
-        self.setMaximumHeight(18)
+        self.setMinimumHeight(theme.px(18))
+        self.setMaximumHeight(theme.px(18))
 
     def set_level(self, db: float):
         self.db = max(-90.0, db)
@@ -501,22 +504,22 @@ class LevelMeter(QWidget):
         p = QPainter(self)
         r = self.rect().adjusted(0, 2, -1, -2)
         p.fillRect(r, QColor(theme.BG))
-        lw = 54
+        lw = theme.px(54)
         p.setPen(QColor(theme.MUTED))
         f = QFont(self.font())
-        f.setPixelSize(11)
+        f.setPixelSize(theme.px(11))
         p.setFont(f)
         p.drawText(QRectF(r.left(), r.top(), lw, r.height()), Qt.AlignmentFlag.AlignVCenter, self.label)
-        bar = QRectF(r.left() + lw, r.top() + 2, r.width() - lw - 64, r.height() - 4)
+        bar = QRectF(r.left() + lw, r.top() + 2, r.width() - lw - theme.px(64), r.height() - 4)
         p.fillRect(bar, QColor(theme.PANEL2))
         t = (self.db + 60) / 60.0
         t = max(0.0, min(1.0, t))
-        col = theme.DANGER if self.db > -1 else (theme.WARN if self.db > -10 else "#3DDC84")
+        col = theme.DANGER if self.db > -1 else (theme.WARN if self.db > -10 else theme.CHANNEL)
         p.fillRect(QRectF(bar.left(), bar.top(), bar.width() * t, bar.height()), QColor(col))
         th = max(0.0, min(1.0, (self.hold + 60) / 60.0))
         p.setPen(QPen(QColor(theme.TEXT), 1))
         p.drawLine(QPointF(bar.left() + bar.width() * th, bar.top()), QPointF(bar.left() + bar.width() * th, bar.bottom()))
         p.setPen(QColor(theme.TEXT))
-        p.drawText(QRectF(bar.right() + 6, r.top(), 58, r.height()), Qt.AlignmentFlag.AlignVCenter,
+        p.drawText(QRectF(bar.right() + 6, r.top(), theme.px(58), r.height()), Qt.AlignmentFlag.AlignVCenter,
                    "−∞" if self.db <= -89 else f"{self.db:.1f} dB".replace("-", "−"))
         p.end()

@@ -5,7 +5,8 @@ import time
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
-from PySide6.QtWidgets import (QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QPushButton,
+from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QPushButton, QScrollArea,
+                               QSizePolicy,
                                QStackedWidget, QVBoxLayout, QWidget)
 
 from .. import tapeprog as TP, wizard as W
@@ -34,7 +35,7 @@ class WizardPage(QWidget):
         left = QWidget()
         left.setObjectName("LeftPanel")
         left.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        left.setFixedWidth(250)
+        left.setFixedWidth(int(250 * min(1.6, max(1.0, theme.SCALE))))
         lv = QVBoxLayout(left)
         lv.setContentsMargins(10, 12, 10, 12)
         self.list = QListWidget()
@@ -91,12 +92,26 @@ class WizardPage(QWidget):
         for k, cls in P.items():
             p = cls(self, k)
             self.panels[k] = self._wrap(p)
-            self.stack.addWidget(self.panels[k])
+            self.stack.addWidget(self._host(p))
         # 2-head versions
         self.panels["bias_2h"] = self._wrap(ProgramPanel(self, "bias", "bias"))
         self.panels["rec_resp_2h"] = self._wrap(ProgramPanel(self, "rec_resp", "full"))
         for k in ("bias_2h", "rec_resp_2h"):
-            self.stack.addWidget(self.panels[k])
+            self.stack.addWidget(self._host(self.panels[k]))
+
+    def _host(self, p):
+        """Each step in a scroll area: with large text (Display page) a step that no longer fits scrolls instead of
+        being cut off; when it fits, the scroll area is invisible."""
+        sa = QScrollArea()
+        sa.setObjectName("StepScroll")
+        sa.setWidgetResizable(True)
+        sa.setFrameShape(QFrame.Shape.NoFrame)
+        sa.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        # width follows the window as before (labels wrap); only the height may exceed it and scroll
+        p.setSizePolicy(QSizePolicy.Policy.Ignored, p.sizePolicy().verticalPolicy())
+        sa.setWidget(p)
+        p._host = sa
+        return sa
 
     @staticmethod
     def _wrap(p):
@@ -200,7 +215,7 @@ class WizardPage(QWidget):
             self._manual_t = time.monotonic()        # chosen by hand: following waits a moment
         self.state.follow_active = key in TAPE_STEPS
         p = self.panel(key)
-        self.stack.setCurrentWidget(p)
+        self.stack.setCurrentWidget(getattr(p, "_host", p))
         try:
             p.enter()
         except Exception as e:  # noqa: BLE001

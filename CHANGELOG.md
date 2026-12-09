@@ -1,5 +1,29 @@
 # AnalogTapeCalibrator — changelog
 
+## 0.7.0 (2026-12-09)
+- **Display settings** (new Display page): dark or light theme, each also in high contrast; your own text and
+  background colours; text size 100–200 %. A preview shows the result and the text / background contrast
+  ratio before the app restarts (the open session and step are kept). For reading from the machine while turning
+  a pot, two metres from the laptop.
+- **Full-screen meters:** every step's meters have a ⛶ Full screen button. Large meters fill the screen and follow
+  live; 24 tracks are shown in three columns of eight, readable from a distance. Esc closes.
+- **Response to 35 kHz at 88.2 / 96 kHz:** with the interface at 88.2 or 96 kHz, record-response measurements
+  (pink noise and stepped tones, adding 25 and 31.5 kHz at 15 / 30 ips) and the graphs extend to 35 kHz — head and
+  gap behaviour beyond the audio band. Pass / fail still uses the standard band.
+- **Sample rate:** the new default ‘Interface rate’ uses whatever the interface is set to, since many USB
+  interfaces can only be switched in their own control panel or Audio MIDI Setup. If a chosen rate can't be set,
+  the app says so and where to change it — on a Mac it no longer resamples silently (a 96 kHz stream from a 48 kHz
+  device has nothing above 24 kHz). Rescan now also picks up a rate changed on the interface.
+- **MRL order link:** the Speed & flutter step names the matching MRL flutter & speed tape (catalog number for the
+  machine's width and speed) with links to order it from MRL or find a dealer.
+- **Fix — response stopped near 10 kHz:** on a real machine, flutter spreads a high tone into sidebands (±16 Hz at
+  16 kHz for 0.1 %), so the 10–20 kHz tones looked too "noisy" and were not taken. A tone is now measured over a
+  band that grows with its frequency: the high tones are read, and at their full level.
+- **Fix — repro response:** without a catalog number, a tone read while the tape runs slightly off speed could
+  show as two points (a step in the curve, e.g. at 4 kHz). Each tone is now one point, taken from the steady part
+  of the tone; slow sweeps keep their full resolution.
+- **Fix — top of the response band:** the last point of a pink-noise response (20 kHz) could read far too low.
+
 ## 0.6.0 (2026-12-09)
 - **Nine more languages:** 中文 (简体), 日本語, 한국어, Deutsch, Français, Italiano, Español, Polski and Nederlands,
   alongside English and Tiếng Việt. Choose the language in the header; the app restarts in it and keeps the open

@@ -560,7 +560,7 @@ ok(len(resp) == 13 and abs(fo.speed - 1.015) < 0.001, f"C37-like (voice, hum, +1
 lv = np.array([r[1][0] for r in resp])
 ok(np.max(np.abs(lv - lv[5])) < 0.05, "… response still flat (no hum, no split points)")
 old = [p_.freq for p_ in col.points()]
-ok(len(old) > 13, f"old per-frame capture splits tones under a speed error ({len(old)} points)")
+ok(len(old) == 13, f"tone-reading mode (no catalog number): one point per tone at +1.5 % speed ({len(old)} points)")
 fo, _c, seq = follow_tape(rewind_at=40.0)
 ok(3 in seq[seq.index(3) + 1:] if 3 in seq else False, "rewind to the azimuth section recognised")
 _x = np.c_[np.sin(2 * np.pi * 32 * np.arange(32768) / FS) * 0.01, np.zeros(32768)]
@@ -684,5 +684,104 @@ ok(_i18n.L("Lưu", "Save") == "保存" and _i18n.L("x", "untranslated text") == 
 _i18n.set_lang("vi")
 ok(_i18n.L("Lưu", "Save") == "Lưu", "vi inline text still used")
 _i18n.set_lang("en")
+
+
+# ---- 0.7.0: a spot tone read at a bucket edge is one point; a slow sweep keeps its resolution
+from atc.analysis import ResponseCollector as _RC, ToneFrame as _TF, ChannelTone as _CT
+_col = _RC(48)
+_fr = lambda f, lv: _TF(0.0, f, [_CT(lv, lv, 0, 0, 0.0, 60), _CT(lv - 0.2, lv - 0.2, 0, 0, 0.0, 60)], True)  # noqa: E731
+for _ in range(4):
+    _col.add(_fr(3962.0, -0.8))                        # settling frames, one bucket down
+for _ in range(30):
+    _col.add(_fr(4028.0, -0.3))                        # the steady tone (tape 0.7 % fast)
+for _ in range(20):
+    _col.add(_fr(8056.0, -0.5))
+_p = _col.points()
+ok(len(_p) == 2 and abs(_p[0].freq - 4028) < 30 and abs(_p[0].level_dbfs[0] + 0.3) < 0.01,
+   f"4 kHz split over two buckets gives one point at the steady level ({[(round(q.freq), round(q.level_dbfs[0], 2)) for q in _p]})")
+_sw = _RC(48)
+for _f in np.geomspace(200, 20000, 400):
+    _sw.add(_fr(float(_f), -1.0))
+ok(len(_sw.points()) > 250, f"slow sweep keeps its resolution ({len(_sw.points())} points)")
+
+
+# ---- 0.7.0: sample rate — 'Interface rate' follows the device; a rate it can't switch to gives a clear message
+import atc.audio as _au
+
+
+class _FakeStream:
+    def __init__(self, samplerate=0, extra_settings=None, **kw):
+        if abs(samplerate - 48000) > 1 and extra_settings is not None:
+            raise RuntimeError("PortAudio: Invalid sample rate")       # device locked at 48 kHz
+        self.latency = 0.01
+
+    def start(self):
+        pass
+
+    def stop(self):
+        pass
+
+    def close(self):
+        pass
+
+
+class _FakeSD:
+    query_hostapis = staticmethod(lambda: [{"name": "Core Audio", "devices": [0]}])
+    query_devices = staticmethod(lambda: [{"name": "USB Interface", "hostapi": 0, "max_input_channels": 2,
+                                           "max_output_channels": 2, "default_samplerate": 48000.0}])
+    Stream = _FakeStream
+    CoreAudioSettings = staticmethod(lambda **kw: kw)
+
+
+_old_sd, _au.sd = _au.sd, _FakeSD
+try:
+    _e = _au.PortAudioEngine(_au.AudioConfig(api="Core Audio", in_name="USB Interface", out_name="USB Interface", fs=0))
+    _e.start()
+    ok(_e.fs == 48000 and _e.device_fs == 48000, f"interface rate: opens at the device's 48 kHz ({_e.fs})")
+    _e.stop()
+    _e = _au.PortAudioEngine(_au.AudioConfig(api="Core Audio", in_name="USB Interface", out_name="USB Interface", fs=96000))
+    try:
+        _e.start()
+        _msg = ""
+    except _au.RateError as _x:
+        _msg = str(_x)
+    ok("48 kHz" in _msg and "96 kHz" in _msg and "USB Interface" in _msg, f"locked device: clear rate message ({_msg[:60]}…)")
+finally:
+    _au.sd = _old_sd
+
+
+# ---- 0.7.0: 88.2 / 96 kHz → response measured to 35 kHz; the top band edge reads right (no −148 dB point)
+from atc import standards as _S
+from atc.tapesim import TapeSimEngine as _TSE
+for _fs, _fx in ((0, (16000, 20000)), (96000, (31500, 35000))):
+    _c = AudioConfig()
+    _c.fs, _c.n_in, _c.n_out = _fs, 2, 2
+    _e = _TSE(_c, realtime=False)
+    _e.sim.tape, _e.sim.recording = "blank", True
+    _src = _au.NoiseSource("pink", -20.0, [0, 1], _e.fs)
+    _e.set_source(_src)
+    _e.run_frames(_src.period * 4)
+    _top = _S.band_top(_e.fs)
+    _tr = A.transfer_periodic(_e.read_latest(_src.period * 2).astype(float), _src.buf, _e.fs, 0, 2, latest=True, f2=_top)
+    _g, _m = A.smooth_log(_tr.freqs, A.db(_tr.H[:, 0]), 12, 300, 20, _top, weights=_tr.coh[:, 0])
+    _a, _b = (float(_m[np.argmin(abs(_g - f))]) for f in _fx)
+    ok(np.isfinite(_a) and np.isfinite(_b) and abs(_a - _b) < 1.5,
+       f"{int(_e.fs)} Hz: band reaches {_top / 1000:g} kHz, top edge sane ({_a:.2f} / {_b:.2f} dB)")
+ok(_S.response_freqs(15.0, fs=96000)[-2:] == [25000.0, 31500.0] and _S.response_freqs(15.0, fs=48000)[-1] == 20000,
+   "stepped record response: 25 and 31.5 kHz added at 96 kHz only")
+
+
+# ---- 0.7.0: HF tones under machine flutter (FM sidebands) are still tones — the response no longer stops near 10 kHz
+_rng = np.random.default_rng(1)
+for _f in (12500.0, 16000.0, 20000.0):
+    _t = np.arange(48000) / 48000.0
+    _dev = sum(_a * np.sin(2 * np.pi * _fm * _t + _rng.random() * 6) for _fm, _a in ((0.8, .5), (4, 1), (9, .6), (25, .3), (45, .25)))
+    _dev = _dev / np.max(np.abs(_dev)) * 0.0015                      # 0.15 % peak flutter (an older machine)
+    _x = 0.3 * np.sin(2 * np.pi * _f * np.cumsum(1 + _dev) / 48000.0) + 10 ** (-70 / 20) * _rng.standard_normal(len(_t))
+    _fr = A.analyze_block(_x[-8192:, None], 48000.0)
+    _m = A.measure_at(_x[-8192:, None], 48000.0, _f)
+    ok(_fr.valid and _fr.ch[0].snr_db > 40 and abs(_fr.ch[0].level_dbfs - 20 * np.log10(0.3)) < 0.1 and _m.valid,
+       f"{_f / 1000:g} kHz with 0.15 % flutter: read as a tone (SNR {_fr.ch[0].snr_db:.0f} dB, level "
+       f"{_fr.ch[0].level_dbfs - 20 * np.log10(0.3):+.2f} dB)")
 
 print(f"OK — {N} checks passed")

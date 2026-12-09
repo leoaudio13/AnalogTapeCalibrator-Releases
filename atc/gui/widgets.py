@@ -7,19 +7,16 @@ import math
 import numpy as np
 from PySide6.QtCore import QObject, QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPen, QPolygonF
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QSizePolicy, QSplitter, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QSizePolicy, QSplitter, QVBoxLayout, QWidget
 
+from .. import standards as S
 from ..i18n import L
 from . import theme
 from .common import LiveText
 from .plots import PlotView
 
-TRACK_COLORS = ["#2EA8FF", "#FF5C8A", "#3DDC84", "#C86BFA", "#FFE14D", "#4DD0E1", "#FF7043", "#90CAF9",
-                "#A5D6A7", "#F48FB1", "#BCAAA4", "#FFD180"]
-
-
 def track_color(i: int) -> str:
-    return TRACK_COLORS[i % len(TRACK_COLORS)]
+    return theme.TRACKS[i % len(theme.TRACKS)]
 
 
 def sgn(v: float, dec: int = 2) -> str:
@@ -32,20 +29,45 @@ def sgn(v: float, dec: int = 2) -> str:
 # --------------------------------------------------------------------------- delta meters
 class DeltaMeters(QWidget):
     """One horizontal bar per track centred on the target: green inside ±tol, amber within 3×tol, red outside.
-    Shows the big delta and the absolute value."""
+    Shows the big delta and the absolute value. `big=True` (the full-screen view) lays many tracks out in columns
+    and lets the text grow with the screen."""
 
-    def __init__(self, unit: str = "dB", span: float = 3.0, parent=None):
+    def __init__(self, unit: str = "dB", span: float = 3.0, parent=None, big: bool = False, button: bool = True):
         super().__init__(parent)
         self.unit = unit
         self.span = span
         self.tol = 0.25
+        self.big = big
         self.names: list[str] = []
         self.deltas: list[float | None] = []
         self.values: list[str] = []
         self.marks: list[float | None] = []          # optional secondary marker (e.g. peak-hold)
         self.title = ""
+        self.mirrors: list[DeltaMeters] = []         # full-screen copies fed by set_data
+        self.win = None
         self.setMinimumHeight(90)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+        self.b_full = None
+        if button and not big:
+            self.b_full = QPushButton("⛶ " + L("Toàn màn hình", "Full screen"), self)
+            self.b_full.setObjectName("Small")
+            self.b_full.setToolTip(L("Đồng hồ lớn toàn màn hình — đọc được từ xa khi đang chỉnh máy (Esc để đóng)",
+                                     "Large meters on the whole screen — readable from the machine (Esc closes)"))
+            self.b_full.clicked.connect(self.open_full)
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        if self.b_full is not None:
+            hint_ = self.b_full.sizeHint()
+            try:
+                self.b_full.setGeometry(self.width() - int(hint_.width()) - 4, 2, int(hint_.width()), int(hint_.height()))
+            except (TypeError, ValueError):
+                pass
+
+    def open_full(self):
+        if self.win is None:
+            self.win = MetersWindow(self)
+        self.win.show_full()
 
     def set_data(self, names, deltas, values=None, tol=None, marks=None):
         self.names = list(names)
@@ -55,8 +77,17 @@ class DeltaMeters(QWidget):
         if tol is not None:
             self.tol = tol
         n = max(1, len(self.names))
-        self.setMinimumHeight(min(60 * n + 10, 60 * 8 + 10) if n <= 8 else 26 * n + 10)
+        if not self.big:
+            self.setMinimumHeight(min(60 * n + 10, 60 * 8 + 10) if n <= 8 else 26 * n + 10)
         self.update()
+        for m in self.mirrors:
+            m.unit, m.span = self.unit, self.span
+            m.set_data(names, deltas, values, self.tol, marks)
+
+    def columns(self, n: int) -> int:
+        if not self.big:
+            return 1
+        return 1 if n <= 8 else (2 if n <= 16 else 3)
 
     def paintEvent(self, _):
         p = QPainter(self)
@@ -66,37 +97,60 @@ class DeltaMeters(QWidget):
         n = len(self.names)
         if not n:
             p.setPen(QColor(theme.MUTED))
+            f = QFont(self.font())
+            if self.big:
+                f.setPixelSize(theme.px(32))
+            p.setFont(f)
             p.drawText(r, Qt.AlignmentFlag.AlignCenter, L("Chưa có tín hiệu", "No signal"))
             return
-        compact = n > 8
-        rh = min(120.0, (r.height() - 20) / n)
+        cols = self.columns(n)
+        rows = -(-n // cols)
+        top_pad = 30 if self.b_full is not None else 4
+        cw = r.width() / cols
+        rh = min(120.0 if not self.big else 1000.0, (r.height() - top_pad - (16 if not self.big else 44)) / rows)
+        compact = rh < 44
         big = QFont(self.font())
-        big.setPixelSize(int(max(12, min(26, rh * 0.32))))
+        big.setPixelSize(int(max(theme.px(12), min(theme.px(26) if not self.big else 90, rh * (0.32 if not self.big else 0.36)))))
         big.setBold(True)
         small = QFont(self.font())
-        small.setPixelSize(11)
-        lw = 70 if not compact else 40
+        small.setPixelSize(theme.px(11) if not self.big else int(max(12, min(30, rh * 0.14))))
+        gap = 28 if (self.big and cols > 1) else 0          # space between full-screen columns
+        cwe = cw - gap
+        lw = (70 if not compact else 40) if not self.big else max(40.0, min(cwe * 0.12, rh * 1.0))
         vw = 170 if not compact else 150
-        if not compact and self.values:                       # value column fits its longest text (any language)
+        if self.big:
+            vw = cwe * 0.30
+            try:                                             # the big value fits its column (never into the next)
+                fmb = QFontMetrics(big)
+                want = fmb.horizontalAdvance("−0.00 " + self.unit) + 14
+                room = cwe * 0.36
+                if want > room:
+                    big.setPixelSize(max(12, int(big.pixelSize() * room / want)))
+                    want = room
+                vw = want
+            except (TypeError, ValueError):
+                pass
+        if not compact and self.values and any(self.values):    # value column fits its longest text (any language)
             try:
                 fm = QFontMetrics(small)
-                need = max(fm.horizontalAdvance(v) for v in self.values if v) + 14 if any(self.values) else 0
-                vw = int(max(vw, min(need, r.width() * 0.4)))
+                need = max(fm.horizontalAdvance(v) for v in self.values if v) + 14
+                vw = max(vw, min(need, cwe * 0.4))
             except (TypeError, ValueError):
                 pass
         for i, nm in enumerate(self.names):
-            y0 = r.top() + 4 + i * rh
+            c0 = r.left() + (i // rows) * cw
+            y0 = r.top() + top_pad + (i % rows) * rh
             col = QColor(track_color(i))
             p.setFont(small if compact else big)
             p.setPen(col)
-            p.drawText(QRectF(10, y0, lw, rh), Qt.AlignmentFlag.AlignVCenter, nm)
-            bh = min(rh * 0.5, 30.0)
-            bar = QRectF(10 + lw, y0 + (rh - bh) / 2, r.width() - lw - vw - 20, bh)
-            p.fillRect(bar, QColor(theme.BG))
+            p.drawText(QRectF(c0 + 10, y0, lw, rh), Qt.AlignmentFlag.AlignVCenter, nm)
+            bh = min(rh * 0.5, 30.0 if not self.big else rh * 0.42)
+            bar = QRectF(c0 + 10 + lw, y0 + (rh - bh) / 2, max(20.0, cwe - lw - vw - 20), bh)
+            p.fillRect(bar, QColor(theme.METER_BG))
             cx = bar.center().x()
             sc = bar.width() / 2 / self.span
             # tolerance zones
-            for k, c in ((3, "#3A2E14"), (1, "#173A26")):
+            for k, c in ((3, theme.ZONE_WARN), (1, theme.ZONE_OK)):
                 w = min(bar.width() / 2, self.tol * k * sc)
                 p.fillRect(QRectF(cx - w, bar.top(), 2 * w, bar.height()), QColor(c))
             p.setPen(QPen(QColor(theme.MUTED), 1))
@@ -106,11 +160,11 @@ class DeltaMeters(QWidget):
                 x = cx + max(-self.span, min(self.span, d)) * sc
                 ok = abs(d) <= self.tol
                 c = theme.CHANNEL if ok else (theme.WARN if abs(d) <= 3 * self.tol else theme.DANGER)
-                p.setPen(QPen(QColor(c), 4))
+                p.setPen(QPen(QColor(c), 4 if not self.big else max(4.0, bh * 0.18)))
                 p.drawLine(QPointF(cx, bar.center().y()), QPointF(x, bar.center().y()))
                 p.setBrush(QColor(c))
                 p.setPen(Qt.PenStyle.NoPen)
-                rad = min(9.0, bh * 0.4 + 2)
+                rad = min(9.0 if not self.big else 40.0, bh * 0.4 + 2)
                 p.drawEllipse(QPointF(x, bar.center().y()), rad, rad)
                 if abs(d) > self.span:
                     p.setPen(QColor(c))
@@ -120,8 +174,8 @@ class DeltaMeters(QWidget):
                 txt = sgn(d, 2 if self.unit in ("dB", "%") else 1) + " " + self.unit
                 p.setFont(small if compact else big)
                 p.setPen(QColor(c))
-                p.drawText(QRectF(bar.right() + 10, bar.top() - (6 if not compact else 0), vw, bar.height()),
-                           Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, txt)
+                p.drawText(QRectF(bar.right() + 10, bar.top() - (6 if not compact and not self.big else 0), vw,
+                                  bar.height()), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, txt)
             m = self.marks[i] if i < len(self.marks) else None
             if m is not None and math.isfinite(m):
                 x = cx + max(-self.span, min(self.span, m)) * sc
@@ -130,15 +184,68 @@ class DeltaMeters(QWidget):
             if not compact and i < len(self.values) and self.values[i]:
                 p.setFont(small)
                 p.setPen(QColor(theme.MUTED))
-                p.drawText(QRectF(bar.right() + 10, bar.bottom() - 4, vw, 16), Qt.AlignmentFlag.AlignLeft,
-                           self.values[i])
+                p.drawText(QRectF(bar.right() + 10, bar.bottom() - (4 if not self.big else 0), vw,
+                                  16 if not self.big else small.pixelSize() * 1.6),
+                           Qt.AlignmentFlag.AlignLeft, self.values[i])
         p.setFont(small)
         p.setPen(QColor(theme.MUTED))
-        yb = min(r.bottom() - 14, r.top() + 4 + n * rh)
-        p.drawText(QRectF(10 + lw, yb, 120, 12), Qt.AlignmentFlag.AlignLeft, sgn(-self.span, 1))
-        p.drawText(QRectF(r.width() - vw - 130, yb, 120, 12), Qt.AlignmentFlag.AlignRight,
+        lh = max(14, int(small.pixelSize() * 1.5))
+        yb = min(r.bottom() - lh, r.top() + top_pad + rows * rh)
+        p.drawText(QRectF(10 + lw, yb, 200, lh), Qt.AlignmentFlag.AlignLeft, sgn(-self.span, 1))
+        p.drawText(QRectF(cwe - vw - 210, yb, 200, lh), Qt.AlignmentFlag.AlignRight,
                    sgn(self.span, 1) + " " + self.unit)
         p.end()
+
+
+class MetersWindow(QWidget):
+    """Full-screen copy of a step's meters, fed live by the original; Esc or the button closes it."""
+
+    def __init__(self, src: DeltaMeters):
+        super().__init__(None, Qt.WindowType.Window)
+        self.src = src
+        self.setWindowTitle(L("Đồng hồ", "Meters"))
+        v = QVBoxLayout(self)
+        v.setContentsMargins(16, 10, 16, 16)
+        h = QHBoxLayout()
+        self.title = QLabel()
+        self.title.setObjectName("Title")
+        h.addWidget(self.title, 1)
+        b = QPushButton("✕ " + L("Đóng (Esc)", "Close (Esc)"))
+        b.clicked.connect(self.close)
+        h.addWidget(b)
+        v.addLayout(h)
+        self.m = DeltaMeters(src.unit, src.span, big=True, button=False)
+        v.addWidget(self.m, 1)
+
+    def show_full(self):
+        if self.m not in self.src.mirrors:
+            self.src.mirrors.append(self.m)
+        w = self.src.window()
+        try:
+            self.title.setText(w.windowTitle() if w is not None and w is not self else "")
+            step = self.src.parent()
+            while step is not None and not hasattr(step, "h_title"):
+                step = step.parent()
+            if step is not None:
+                self.title.setText(step.h_title.text())
+        except Exception:  # noqa: BLE001
+            pass
+        self.m.unit, self.m.span = self.src.unit, self.src.span
+        self.m.set_data(self.src.names, self.src.deltas, self.src.values, self.src.tol, self.src.marks)
+        self.showFullScreen()
+        self.raise_()
+        self.activateWindow()
+
+    def keyPressEvent(self, e):
+        if e.key() == Qt.Key.Key_Escape:
+            self.close()
+        else:
+            super().keyPressEvent(e)
+
+    def closeEvent(self, e):
+        if self.m in self.src.mirrors:
+            self.src.mirrors.remove(self.m)
+        super().closeEvent(e)
 
 
 # --------------------------------------------------------------------------- Lissajous
@@ -185,7 +292,7 @@ class Lissajous(QWidget):
         c = box.center()
         p.drawLine(QPointF(box.left(), c.y()), QPointF(box.right(), c.y()))
         p.drawLine(QPointF(c.x(), box.top()), QPointF(c.x(), box.bottom()))
-        p.setPen(QPen(QColor("#30353D"), 1, Qt.PenStyle.DashLine))
+        p.setPen(QPen(QColor(theme.GRID_MAJOR), 1, Qt.PenStyle.DashLine))
         p.drawLine(box.bottomLeft(), box.topRight())
         if len(self.x) > 2:
             m = max(np.max(np.abs(self.x)), np.max(np.abs(self.y)), 1e-9)
@@ -204,7 +311,7 @@ class Lissajous(QWidget):
             p.setPen(pen)
             p.drawPolyline(poly)
         f = QFont(self.font())
-        f.setPixelSize(11)
+        f.setPixelSize(theme.px(11))
         p.setFont(f)
         p.setPen(QColor(theme.MUTED))
         p.drawText(QRectF(box.left() + 4, box.top() + 2, s, 14), Qt.AlignmentFlag.AlignLeft, self.label)
@@ -337,9 +444,18 @@ class MeasureView(QWidget):
         self.tol = 1.0
         self.set_tolerance(1.0)
 
+    def set_band(self, fs: float | None):
+        """Frequency axis 20 Hz – 20 kHz, or to 40 kHz when the interface runs at 88.2 / 96 kHz (35 kHz measured)."""
+        hi = 40000.0 if S.extended(fs) else 20000.0
+        if getattr(self, "_band_hi", None) == hi:
+            return
+        self._band_hi = hi
+        for p in (self.resp, self.phase):
+            p.set_x_range(20.0, hi, full=True)
+
     def set_tolerance(self, tol: float):
         self.tol = tol
-        self.resp.hlines = [(tol, "#3DDC84"), (-tol, "#3DDC84"), (0.0, "#4A505A")]
+        self.resp.hlines = [(tol, theme.CHANNEL), (-tol, theme.CHANNEL), (0.0, theme.ZERO)]
         self.resp.update()
 
     def set_info(self, text: str):

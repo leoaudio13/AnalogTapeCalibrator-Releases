@@ -108,7 +108,7 @@ class LiveText(QWidget):
         self._doc = QTextDocument(self)
         self._doc.setDocumentMargin(0)
         f = QFont(self.font())
-        f.setPixelSize(px)
+        f.setPixelSize(theme.px(px))
         self._doc.setDefaultFont(f)
         opt = QTextOption(align)
         opt.setWrapMode(QTextOption.WrapMode.WordWrap)
@@ -129,7 +129,7 @@ class LiveText(QWidget):
         if html == self._html:
             return
         self._html = html
-        self._doc.setHtml(html)
+        self._doc.setHtml(self._theme.sz(html))
         self._fit()
         self.update()
 

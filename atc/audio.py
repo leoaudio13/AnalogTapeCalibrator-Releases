@@ -88,7 +88,7 @@ class AudioConfig:
     api: str = DEMO_API
     in_name: str = DEMO_DEVICE
     out_name: str = DEMO_DEVICE
-    fs: int = 48000
+    fs: int = 0                     # 0 = the interface's own rate (USB interfaces often can't be switched by an app)
     blocksize: int = 0              # 0 = let the driver choose
     n_in: int = 2                   # input channels to open (tape tracks are mapped onto these)
     n_out: int = 2                  # output channels to open
@@ -134,7 +134,8 @@ class NoiseSource(Source):
         super().__init__()
         from .analysis import periodic_pink
         if kind == "pink":
-            base = periodic_pink(period, fs, f2=22000.0)   # past 20 kHz so the top of the band is still excited
+            # past the top of the measured band so its edge is still excited (20 kHz, or 35 kHz at 88.2 / 96 kHz)
+            base = periodic_pink(period, fs, f2=38000.0 if fs >= 88200 else 22000.0)
         else:
             base = np.random.default_rng(3).standard_normal(period)
             base = base / np.sqrt(np.mean(base ** 2)) / np.sqrt(2)
@@ -206,7 +207,8 @@ class SequenceSource(Source):
 class EngineBase:
     def __init__(self, cfg: AudioConfig):
         self.cfg = cfg
-        self.fs = float(cfg.fs)
+        self.fs = float(cfg.fs or 48000)
+        self.device_fs = self.fs       # the rate the hardware really runs at (≠ fs when the OS resamples)
         self.n_in = 2
         self.n_out = 2
         self.cap = 0
@@ -319,6 +321,35 @@ class EngineBase:
 
 
 # --------------------------------------------------------------------------- PortAudio engine
+RESAMPLING_APIS = ("MME", "Windows DirectSound")      # the OS converts to the device's own rate without telling
+
+
+def rescan():
+    """Restart PortAudio so devices plugged in and sample-rate changes made outside the app show up.
+    Only call it with no stream open."""
+    if sd is None:
+        return
+    try:
+        sd._terminate()
+        sd._initialize()
+    except Exception:  # noqa: BLE001
+        pass
+
+
+class RateError(RuntimeError):
+    """The interface runs at another rate and can't be switched from the app."""
+
+    def __init__(self, device: str, current: float, wanted: float):
+        from .i18n import L
+        self.device, self.current, self.wanted = device, current, wanted
+        super().__init__(L(f"‘{device}’ đang chạy {current / 1000:g} kHz và app không đổi được sang {wanted / 1000:g} kHz. "
+                           f"Đổi tần số trên interface (bảng điều khiển của nó, hoặc Audio MIDI Setup trên Mac), rồi bấm "
+                           f"Quét lại — hoặc chọn ‘Theo interface’.",
+                           f"‘{device}’ runs at {current / 1000:g} kHz and the app can't switch it to {wanted / 1000:g} kHz. "
+                           f"Set the rate on the interface (its control panel, or Audio MIDI Setup on a Mac), then press "
+                           f"Rescan — or choose ‘Interface rate’."))
+
+
 class PortAudioEngine(EngineBase):
     def __init__(self, cfg: AudioConfig):
         super().__init__(cfg)
@@ -340,8 +371,30 @@ class PortAudioEngine(EngineBase):
         n_in = max(1, min(di.max_in, self.cfg.n_in))
         n_out = max(1, min(do.max_out, max(self.cfg.n_out, 1)))
         self.n_out = n_out
+        dev_sr = float(di.default_sr or do.default_sr or 48000.0)
+        want = float(self.cfg.fs) if self.cfg.fs else dev_sr          # 0 = whatever the interface runs at
+        self.fs = want
+        self.device_fs = dev_sr if self.cfg.api in RESAMPLING_APIS else want
         self._alloc(n_in)
         bs = self.cfg.blocksize or 0
+        extra = None
+        if self.cfg.api == "Core Audio" and abs(want - dev_sr) > 0.5:
+            # ask Core Audio to switch the device, and fail rather than resample: a resampled 96 kHz stream from a
+            # 48 kHz device has nothing above 24 kHz and would make the extended response meaningless
+            try:
+                extra = sd.CoreAudioSettings(change_device_parameters=True, fail_if_conversion_required=True)
+            except Exception:  # noqa: BLE001
+                extra = None
+        try:
+            self._open(di, do, n_in, n_out, bs, extra)
+        except Exception as e:
+            self.stop()
+            if abs(want - dev_sr) > 0.5:
+                raise RateError(di.name, dev_sr, want) from e
+            raise
+        self.running = True
+
+    def _open(self, di, do, n_in, n_out, bs, extra):
         if di.index == do.index:
             def cb(indata, outdata, frames, t, status):
                 if status:
@@ -349,7 +402,8 @@ class PortAudioEngine(EngineBase):
                 self._write_in(indata)
                 outdata[:] = self._render_out(frames)
             s = sd.Stream(device=(di.index, do.index), samplerate=self.fs, blocksize=bs, dtype="float32",
-                          channels=(n_in, n_out), latency="high", callback=cb)
+                          channels=(n_in, n_out), latency="high", callback=cb,
+                          extra_settings=(extra, extra) if extra is not None else None)
             self.streams = [s]
         else:
             if self.cfg.api == "ASIO":
@@ -365,13 +419,13 @@ class PortAudioEngine(EngineBase):
                     self.xruns += 1
                 outdata[:] = self._render_out(frames)
             si = sd.InputStream(device=di.index, samplerate=self.fs, blocksize=bs, dtype="float32", channels=n_in,
-                                latency="high", callback=cbi)
+                                latency="high", callback=cbi, extra_settings=extra)
+            self.streams = [si]
             so = sd.OutputStream(device=do.index, samplerate=self.fs, blocksize=bs, dtype="float32",
-                                 channels=n_out, latency="high", callback=cbo)
+                                 channels=n_out, latency="high", callback=cbo, extra_settings=extra)
             self.streams = [si, so]
         for s in self.streams:
             s.start()
-        self.running = True
 
     def stop(self):
         for s in self.streams:

@@ -96,7 +96,7 @@ class MapView(QWidget):
             return
         names = adj_names()
         f = QFont(self.font())
-        f.setPixelSize(11 if self.width() > 300 else 10)
+        f.setPixelSize(theme.px(11 if self.width() > 300 else 10))
         f.setBold(True)
         p.setFont(f)
         pulse = 0.5 + 0.5 * math.sin(time.monotonic() * 6.0)

@@ -387,7 +387,8 @@ class TapeSimEngine(EngineBase):
 
     def __init__(self, cfg: AudioConfig, realtime: bool = True):
         super().__init__(cfg)
-        self.fs = 48000.0
+        self.fs = 96000.0 if cfg.fs >= 88200 else 48000.0     # the demo interface runs at 48 kHz unless 88.2 / 96 is chosen
+        self.device_fs = self.fs
         tracks = max(1, min(24, cfg.n_in))
         self.n_out = tracks
         self.sim = TapeSim(tracks, self.fs)

@@ -59,6 +59,9 @@ def _window(n):
     return w
 
 
+TONE_BAND = 0.005          # ± fraction of the tone frequency counted as the tone (flutter sidebands)
+
+
 def analyze_block(x: np.ndarray, fs: float, ref: int = 0, t: float = 0.0, fmin: float = 15.0,
                   fmax: float | None = None) -> ToneFrame:
     """x: (n, channels). Finds the dominant tone (strongest summed across channels) between fmin and fmax and
@@ -83,10 +86,13 @@ def analyze_block(x: np.ndarray, fs: float, ref: int = 0, t: float = 0.0, fmin: 
     delta = 0.5 * (a - c) / den if abs(den) > 1e-12 else 0.0
     delta = float(np.clip(delta, -0.5, 0.5))
     f0 = (kp + delta) * df
-    span = 4
+    # the tone's band: ±4 bins, widened to ±0.5 % of the frequency. Tape flutter is FM: its sidebands spread a tone by
+    # ±(flutter × f) — ±16 Hz at 16 kHz for 0.1 % — so a fixed narrow band under-reads HF tones and their SNR, and
+    # HF tones of a real machine were rejected (the response stopped near 10 kHz).
+    span0 = max(4, int(math.ceil(TONE_BAND * f0 / df)))
     norm = 2.0 / (n * sw2)
 
-    def band(k):
+    def band(k, span=span0):
         lo, hi = max(1, k - span), min(len(tot) - 1, k + span + 1)
         return lo, hi
 
@@ -99,9 +105,9 @@ def analyze_block(x: np.ndarray, fs: float, ref: int = 0, t: float = 0.0, fmin: 
         harm = []
         for h in range(2, 6):
             kh = int(round((kp + delta) * h))
-            if kh + span + 1 >= len(tot):
+            if kh + 4 + 1 >= len(tot):
                 break
-            l2, h2 = band(kh)
+            l2, h2 = band(kh, max(4, int(math.ceil(TONE_BAND * f0 * h / df))))
             harm.append(P[l2:h2, c_].sum() * norm)
         fund = math.sqrt(max(a_rms2, EPS))
         thd = math.sqrt(sum(harm)) / fund * 100 if harm else 0.0
@@ -138,7 +144,8 @@ def measure_at(x: np.ndarray, fs: float, freq: float, ref: int = 0, t: float = 0
     kp = int(round(fr.freq / df))
     lo, hi = max(1, int(fr.freq / 1.41 / df)), min(len(P) - 1, int(fr.freq * 1.41 / df) + 1)
     mask = np.ones(hi - lo, bool)
-    a, b = max(lo, kp - 6) - lo, min(hi, kp + 7) - lo
+    ex = max(6, int(math.ceil(1.2 * TONE_BAND * fr.freq / df)))       # the tone and its flutter sidebands
+    a, b = max(lo, kp - ex) - lo, min(hi, kp + ex + 1) - lo
     mask[max(0, a):max(0, b)] = False
     ref_p = float(np.median(P[lo:hi][mask])) if np.any(mask) else EPS
     prom = 10 * math.log10((P[min(max(kp, 0), len(P) - 1)] + EPS) / (ref_p + EPS))
@@ -216,10 +223,15 @@ class RespPoint:
 
 class ResponseCollector:
     """Builds a response curve from clean tones (MRL spot frequencies, slow sweeps or stepped sines).
-    Points are kept per 1/48-octave bucket (median of contributions)."""
+    Points are kept per 1/48-octave bucket (median of contributions). A spot tone that falls into neighbouring
+    buckets (tape speed right at a bucket edge, wow) is one point: runs of adjacent buckets no wider than
+    `merge_oct` are merged. A slow sweep fills a long run of buckets and is left as it is."""
 
-    def __init__(self, per_oct: int = 48):
+    KEEP = 40
+
+    def __init__(self, per_oct: int = 48, merge_oct: float = 1 / 12):
         self.per_oct = per_oct
+        self.merge = max(1, int(round(merge_oct * per_oct)))      # buckets
         self.buckets: dict[int, list[ToneFrame]] = {}
 
     def clear(self):
@@ -233,18 +245,33 @@ class ResponseCollector:
         key = int(round(math.log2(fr.freq / 1000.0) * self.per_oct))
         lst = self.buckets.setdefault(key, [])
         lst.append(fr)
-        if len(lst) > 15:
+        if len(lst) > self.KEEP:
             lst.pop(0)
 
     def add_point(self, freq: float, levels: list[float], phases: list[float]):
         key = int(round(math.log2(freq / 1000.0) * self.per_oct))
         self.buckets[key] = [ToneFrame(0.0, freq, [ChannelTone(l, l, 0, 0, p, 60) for l, p in zip(levels, phases)], True)]
 
+    def _groups(self) -> list[list[ToneFrame]]:
+        keys = sorted(self.buckets)
+        runs: list[list[int]] = []
+        for k in keys:
+            if runs and k - runs[-1][-1] <= 1:
+                runs[-1].append(k)
+            else:
+                runs.append([k])
+        groups = []
+        for run in runs:
+            if run[-1] - run[0] <= self.merge:              # one spot tone → one point
+                groups.append([f for k in run for f in self.buckets[k]])
+            else:                                            # a sweep → keep its resolution
+                groups.extend(self.buckets[k] for k in run)
+        return groups
+
     def points(self) -> list[RespPoint]:
         out = []
-        for key in sorted(self.buckets):
-            fr = self.buckets[key]
-            nch = len(fr[-1].ch)
+        for fr in self._groups():
+            nch = min(len(x.ch) for x in fr)
             f = float(np.median([x.freq for x in fr]))
             lv, ph = [], []
             for c in range(nch):
@@ -312,6 +339,7 @@ def transfer_periodic(y: np.ndarray, ref_signal: np.ndarray, fs: float, ref_ch: 
         coh = np.clip(num / den, 0, 1)
     else:
         coh = np.ones_like(np.abs(H))
+    coh = np.where(band[:, None], coh, 0.0)        # outside the excited band: no data (weights for smoothing)
     nch = H.shape[1]
     delays = np.zeros(nch)
     for c in range(nch):

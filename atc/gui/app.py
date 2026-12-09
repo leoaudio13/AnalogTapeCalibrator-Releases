@@ -43,6 +43,8 @@ def logo_widget(height: int = 40) -> QWidget:
         pm = pm.scaledToHeight(int(height * dpr), Qt.TransformationMode.SmoothTransformation)
         pm.setDevicePixelRatio(dpr)
         img.setPixmap(pm)
+        if theme.IS_LIGHT:                  # the logo is light artwork: give it a dark plate on light themes
+            img.setStyleSheet("background: #14161A; border-radius: 8px; padding: 4px 10px;")
     else:
         img.setText("<b>CLARITY</b> PRODUCTIONS")
     img.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -80,6 +82,7 @@ class MainWindow(QMainWindow):
         tv = QVBoxLayout()
         tv.setSpacing(0)
         t = QLabel(f"{APP_NAME} <span style='font-size:12px; font-weight:600; color:{theme.MUTED};'>v{VERSION}</span>")
+        t.setText(theme.sz(t.text()))
         t.setObjectName("Title")
         t.setTextFormat(Qt.TextFormat.RichText)
         st = QLabel(L("Cân chỉnh máy băng cối analog từng bước · băng hiệu chuẩn NAB / CCIR · by Clarity Productions",
@@ -112,7 +115,7 @@ class MainWindow(QMainWindow):
         body.setSpacing(0)
         self.nav = QListWidget()
         self.nav.setObjectName("Nav")
-        self.nav.setFixedWidth(200)
+        self.nav.setFixedWidth(int(200 * min(1.6, max(1.0, theme.SCALE))))
         self.nav.setIconSize(QSize(18, 18))
         self.stack = QStackedWidget()
         self.p_wizard = WizardPage(self.state)
@@ -123,6 +126,8 @@ class MainWindow(QMainWindow):
         self.p_lib = LibraryPage(self.state)
         self.p_audio = AudioPage(self.state)
         self.p_log = LogPage(self.state)
+        from .display_page import DisplayPage
+        self.p_display = DisplayPage(self.state, self.restart_with)
         self.pages = [("🧭", L("Wizard cân chỉnh", "Alignment wizard"), self.p_wizard),
                       ("🎚", L("Đồng hồ · XY", "Meters · XY"), self.p_meters),
                       ("📈", L("Đáp tuyến & phase", "Response & phase"), self.p_measure),
@@ -130,6 +135,7 @@ class MainWindow(QMainWindow):
                       ("🔊", L("Máy phát tín hiệu", "Generator"), self.p_gen),
                       ("📚", L("Thư viện máy & băng", "Machines & tapes"), self.p_lib),
                       ("🔌", L("Audio · Driver", "Audio · Driver"), self.p_audio),
+                      ("🎨", L("Hiển thị", "Display"), self.p_display),
                       ("📝", L("Nhật ký · Cập nhật", "Log · Updates"), self.p_log)]
         for icon, name, page in self.pages:
             self.nav.addItem(QListWidgetItem(f"{icon}   {name}"))
@@ -190,7 +196,7 @@ class MainWindow(QMainWindow):
             self.engine_lbl.setText(L("● Chưa mở soundcard", "● No audio device"))
         else:
             demo = " · DEMO" if self.state.is_demo else ""
-            self.engine_lbl.setText(f"<span style='color:#3DDC84'>●</span> {_audio.shown(self.state.cfg.api)} · {int(eng.fs / 1000)}k"
+            self.engine_lbl.setText(f"<span style='color:{theme.CHANNEL}'>●</span> {_audio.shown(self.state.cfg.api)} · {int(eng.fs / 1000)}k"
                                     f"{demo}")
 
     def _change_lang(self, _i):
@@ -201,14 +207,20 @@ class MainWindow(QMainWindow):
         self.state.settings.sync()
         name = LANGUAGES.get(code, code)
         msg = L(f"Khởi động lại {APP_NAME} để chuyển sang {name}?", f"Restart {APP_NAME} to switch to {name}?")
-        if ask(self, APP_NAME, msg):
-            self._restart = True
-            self.state.save_restart_session()          # the measurements so far come back after the restart
-            self.state.settings.setValue("ui/restart_step", self.p_wizard.cur or "")
-            self.close()
-        else:
+        if not self.restart_with(msg):
             QMessageBox.information(self, APP_NAME, L("Ngôn ngữ mới sẽ được dùng ở lần mở app sau.",
                                                        "The new language will be used next time the app starts."))
+
+    def restart_with(self, msg: str) -> bool:
+        """Ask, then restart the app keeping the open session and wizard step. False if the user says no."""
+        if not ask(self, APP_NAME, msg):
+            return False
+        self._restart = True
+        self.state.save_restart_session()          # the measurements so far come back after the restart
+        self.state.settings.setValue("ui/restart_step", self.p_wizard.cur or "")
+        self.state.settings.sync()
+        self.close()
+        return True
 
     def closeEvent(self, e):
         for p in (self.p_wizard, self.p_measure, self.p_flutter, self.p_gen):
@@ -249,6 +261,9 @@ def setup_app(argv=None) -> QApplication:
     app.setApplicationVersion(VERSION)
     app.setApplicationDisplayName(f"{APP_NAME} {VERSION}")
     app.setStyle("Fusion")
+    from .display_page import configure_from
+    from .state import make_settings
+    configure_from(make_settings())               # theme, own colours, text size (Display page)
     theme.apply_palette(app)
     f = QFont()
     from .. import i18n as _i18n
@@ -256,9 +271,9 @@ def setup_app(argv=None) -> QApplication:
            "ja": ["Hiragino Sans", "Yu Gothic UI", "Meiryo UI", "Noto Sans CJK JP"],
            "ko": ["Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans CJK KR"]}.get(_i18n.LANG, [])
     f.setFamilies(["SF Pro Text", "Helvetica Neue", "Segoe UI", "Arial"] + cjk)
-    f.setPointSize(13 if sys.platform == "darwin" else 10)
+    f.setPointSize(round((13 if sys.platform == "darwin" else 10) * theme.SCALE))
     app.setFont(f)
-    app.setStyleSheet(theme.qss(str(resource_path("assets"))) + theme.EXTRA_QSS)
+    app.setStyleSheet(theme.qss(str(resource_path("assets"))) + theme.extra_qss())
     ico = resource_path("assets/icon.png")
     if ico.exists():
         app.setWindowIcon(QIcon(str(ico)))

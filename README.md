@@ -46,6 +46,9 @@ for a menu entry. The app tells you when a new version is out; download it from 
 - "Where to adjust" maps: your photo of a machine's alignment controls with a marker per control; each step
   highlights the one to turn. Maps are shared as `.atcmap` files.
 - A built-in demo tape machine with virtual adjustment pots, so you can try every step without a machine.
+- Display settings: dark / light themes, high contrast, your own text and background colours, text size up to
+  200 %; full-screen meters (24 tracks in three columns) to read from the machine.
+- At 88.2 / 96 kHz, record responses are measured and shown up to 35 kHz.
 - 11 languages: English, Tiếng Việt, 中文 (简体), 日本語, 한국어, Deutsch, Français, Italiano, Español, Polski, Nederlands. Corrections to the translations are welcome.
 
 A passive line adapter (0 / −10 / −20 dB pad, 600 Ω load, CAL Y-split) can be built for about US$40–70:

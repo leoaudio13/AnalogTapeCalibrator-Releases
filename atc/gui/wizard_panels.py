@@ -455,13 +455,13 @@ class MachinePanel(StepPanel):
         msg = getattr(self, "_mrl_msg", "")
         self.prog_info.setText((msg + "<br>" if msg else "") + ptxt)
         tgt = s.repro_target_dbu()
-        self.summary.setText(
+        self.summary.setText(theme.sz(
             f"<b>{L('Băng hiệu chuẩn cần dùng', 'calibration tape to use')}:</b> {s.cal_tape.describe()}<br>"
             f"<b>{L('Tone 1 kHz trên băng hiệu chuẩn phải đọc', 'The calibration tape 1 kHz tone must read')}:</b> "
-            f"<span style='color:{theme.ACCENT}; font-size:16px'><b>{fmt(tgt, 2)} dBu</b></span> "
+            f"<span style='color:{theme.ACCENT_TEXT}; font-size:16px'><b>{fmt(tgt, 2)} dBu</b></span> "
             f"({sgn(s.target_vu(), 1)} VU)<br>"
             f"{L('Phần đáp tuyến', 'Frequency section')}: {fmt(s.freq_section_target_dbu(), 2)} dBu · "
-            f"{L('Overbias mặc định', 'Default overbias')} {s.overbias:.1f} dB @ 10 kHz")
+            f"{L('Overbias mặc định', 'Default overbias')} {s.overbias:.1f} dB @ 10 kHz"))
 
     def refresh(self):
         self.load()
@@ -1490,6 +1490,8 @@ class ResponsePanel(StepPanel):
 
     def enter(self):
         self.view.set_tracks(self.s.track_names())
+        eng = self.state.engine
+        self.view.set_band(eng.fs if eng else None)
         base = self._base_instr if hasattr(self, "_base_instr") else self.instr.text()
         self._base_instr = base
         extra = self._lf_note()
@@ -1531,7 +1533,8 @@ class ResponsePanel(StepPanel):
             self._noise = self.state.play_noise(-20.0, owner="wizard")
             self.view.set_info(L("Pink noise −20 dB re OL · cập nhật ~10 lần/s", "Pink noise −20 dB re OL · ~10 updates/s"))
         else:
-            self._steps = S.response_freqs(self.s.ips)
+            eng = self.state.engine
+            self._steps = S.response_freqs(self.s.ips, fs=eng.fs if eng else None)
             self._step_i = 0
             self._step_t0 = time.monotonic()
             self.state.play_tone(self._steps[0], S.hf_test_level_db(self.s.ips), owner="wizard")
@@ -1553,7 +1556,9 @@ class ResponsePanel(StepPanel):
         x = self.state.track_data(P * 2)
         if x is None:
             return
-        tr = A.transfer_periodic(x, src.buf, eng.fs, min(self.s.ref_track, x.shape[1] - 1), 2, latest=True)
+        self.view.set_band(eng.fs)
+        tr = A.transfer_periodic(x, src.buf, eng.fs, min(self.s.ref_track, x.shape[1] - 1), 2, latest=True,
+                                 f2=S.band_top(eng.fs))
         self._tf = tr
         names = self.s.track_names()
         coh = float(np.mean(tr.coh[(tr.freqs > 100) & (tr.freqs < 10000)]))
@@ -1569,7 +1574,8 @@ class ResponsePanel(StepPanel):
             self.view.set_info(f"coherence {coh:.2f}")
             return
         self.view.set_message("")
-        top = S.response_freqs(self.s.ips)[-1]
+        # 35 kHz at 88.2 / 96 kHz (head / gap behaviour past the audio band), else the speed's own top
+        top = S.band_top(eng.fs) if S.extended(eng.fs) else S.response_freqs(self.s.ips)[-1]
         a = 0.65                     # light smoothing between updates: steady, but a pot turn shows within ≈ ½ s
         for i in range(x.shape[1]):
             mag = A.db(tr.H[:, i])
@@ -1589,8 +1595,12 @@ class ResponsePanel(StepPanel):
             self._ema[i] = (m, ph)
             self.view.set_track(i, names[i], g, m, ph)
         dts = ", ".join(f"{names[i]} {nz(tr.inter_dt_s[i] * 1e6, 2):+.2f} µs" for i in range(1, x.shape[1]))
+        # periodic noise gives the delay only modulo one period (0.34 s): show it in [0, period) and say so
+        per_ms = src.period / eng.fs * 1000
+        d_ms = (tr.delay_s[0] * 1000) % per_ms
         self.view.set_info(f"coherence {coh:.2f} · {L('trễ record→repro', 'record→repro delay')} "
-                           f"{tr.delay_s[0] * 1000:.0f} ms" + (f" · {dts}" if dts else ""))
+                           f"{d_ms:.0f} ms " + L(f"(chu kỳ {per_ms:.0f} ms)", f"(modulo {per_ms:.0f} ms)") +
+                           (f" · {dts}" if dts else ""))
         if x.shape[1] > 1:
             k = min(self.view.other_track(), x.shape[1] - 1)
             self.view.set_xy(x[-480:, self.s.ref_track], x[-480:, k], f"{names[self.s.ref_track]} ↔ {names[k]} (noise)")
@@ -1639,13 +1649,19 @@ class ResponsePanel(StepPanel):
                                f"{n_ok}/{n_all} " + L("tone đã đo", "tones measured"))
             return
         if fr.valid:
-            self.col.add(fr, 25)
+            # only frames that agree with the frames before them: the start of a tone (level still settling)
+            # would otherwise add a wrong extra point
+            pv = getattr(self, "_prev_fr", None)
+            if (pv is not None and pv.valid and len(pv.ch) == len(fr.ch) and abs(fr.freq / pv.freq - 1) < 0.01
+                    and max(abs(a.level_dbfs - b.level_dbfs) for a, b in zip(fr.ch, pv.ch)) < 2.0):
+                self.col.add(fr, 25)
             self._draw_points()
             names = self.s.track_names()
             if len(fr.ch) > 1:
                 k = min(self.view.other_track(), len(fr.ch) - 1)
                 self.view.set_xy_tone(fr, self.s.ref_track, k, f"{names[self.s.ref_track]} ↔ {names[k]} · {fr.freq:,.0f} Hz")
             self.view.set_info(f"{fr.freq:,.0f} Hz · {len(self.col.points())} " + L("điểm", "points"))
+        self._prev_fr = fr if fr.valid else None
 
     def _draw_points(self):
         pts = self.col.points()
@@ -1758,6 +1774,11 @@ class FlutterPanel(StepPanel):
             "theo manual; flutter cao → kiểm tra con lăn, capstan, lực căng băng.",
             "Play the <b>flutter & speed tape (3150 Hz)</b>. Press Measure (≥ 5 s). Correct speed with the speed trim / "
             "servo per the manual; high flutter → check the pinch roller, capstan, tape tension."))
+        self.order = QLabel()                       # where to buy the right flutter & speed tape
+        self.order.setTextFormat(Qt.TextFormat.RichText)
+        self.order.setOpenExternalLinks(True)
+        self.order.setWordWrap(True)
+        self.v.addWidget(self.order)
         h = QHBoxLayout()
         self.nominal = combo([("3150 Hz (IEC / DIN)", 3150.0), ("3000 Hz (NAB)", 3000.0)])
         self.secs = combo([("5 s", 5.0), ("10 s", 10.0), ("20 s", 20.0)], 10.0)
@@ -1787,7 +1808,19 @@ class FlutterPanel(StepPanel):
         self.cap.finished.connect(self._done)
         self.b_meas.clicked.connect(self._measure)
 
+    def _order_text(self):
+        s = self.s
+        part, url = tapes.mrl_flutter(s.fmt, s.ips)
+        what = f"MRL {S.width_label(s.fmt)} {s.ips:g} ips" + (f" · <b>{part}</b>" if part else "")
+        link = f"color:{theme.ACCENT_TEXT}"
+        self.order.setText(f"<span style='color:{theme.MUTED}'>" +
+                           L("Chưa có băng flutter & speed? ", "No flutter & speed tape? ") + what + " · " +
+                           f"<a style='{link}' href='{url}'>" + L("Đặt mua từ MRL", "Order from MRL") + "</a> · " +
+                           f"<a style='{link}' href='{tapes.MRL_DEALERS}'>" + L("Tìm đại lý", "Find a dealer") +
+                           "</a></span>")
+
     def enter(self):
+        self._order_text()
         sim = self.state.sim
         if sim is not None and self.page.follow_demo:
             sim.tape, sim.recording, sim.playing, sim.hold = "flutter", False, True, None
@@ -2239,6 +2272,8 @@ class ProgramPanel(StepPanel):
     def enter(self):
         if self.kind == "full":
             self.view.set_tracks(self.s.track_names())
+            eng = self.state.engine
+            self.view.set_band(eng.fs if eng else None)
 
     def _play(self):
         eng = self.state.engine
@@ -2275,14 +2310,14 @@ class ProgramPanel(StepPanel):
                     self.now.setText(f"<b>{it.label}</b> · 10 kHz " + L("đang ghi — giữ nguyên bias", "recording — keep bias"))
                 elif i + 1 < len(self.items):
                     mark2 = int(self.items[i + 1].label.split()[-1])
-                    self.now.setText(L(f"<b style='font-size:18px'>Vặn bias tới vạch {mark2}</b>",
-                                       f"<b style='font-size:18px'>Turn bias to mark {mark2}</b>"))
+                    self.now.setText(theme.sz(L(f"<b style='font-size:18px'>Vặn bias tới vạch {mark2}</b>",
+                                                f"<b style='font-size:18px'>Turn bias to mark {mark2}</b>")))
                     if sim is not None and self.page.follow_demo:
                         for k in range(sim.tracks):
                             sim.set_pot("bias", k, 20.0 + 10.0 * (mark2 - 1))
             elif self.kind == "bias" and i + 1 < len(self.items) and self.items[i + 1].kind == "bias":
-                self.now.setText(L("<b style='font-size:18px'>Đặt bias ở vạch 1</b>", "<b style='font-size:18px'>Set bias "
-                                   "to mark 1</b>"))
+                self.now.setText(theme.sz(L("<b style='font-size:18px'>Đặt bias ở vạch 1</b>",
+                                            "<b style='font-size:18px'>Set bias to mark 1</b>")))
             else:
                 self.now.setText(f"{L('Đang phát', 'Playing')}: <b>{it.label}</b>")
         if el > self.length + 0.3:
@@ -2352,7 +2387,7 @@ class ProgramPanel(StepPanel):
                 lines.append(f"{names[i]}: {L('đỉnh ở vạch', 'peak at mark')} {pk} → "
                              + (f"<b>{L('đặt bias ở vạch', 'set bias at mark')} {m:.1f}</b>" if m is not None else
                                 L("chưa tụt đủ — cần thêm vạch cao hơn", "not enough drop — add higher marks")))
-            self.plot.hlines = [(-s.overbias, theme.WARN), (0, "#4A505A")]
+            self.plot.hlines = [(-s.overbias, theme.WARN), (0, theme.ZERO)]
             self.plot.update()
             self.res.setText("<br>".join(lines))
             self.state.session.record("bias", "Bias", L("vạch", "mark"), vals, all(v is not None for v in vals),

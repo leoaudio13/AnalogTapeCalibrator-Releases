@@ -102,3 +102,25 @@ BLANKS = [
     BlankTape("custom", "Custom", 3.0, L("Tự nhập", "User value"), "250"),
 ]
 BLANK_BY_KEY = {b.key: b for b in BLANKS}
+
+
+# --------------------------------------------------------------------------- where to buy (MRL web shop)
+MRL_SHOP = "https://mrltapes.com/collections/all"
+MRL_DEALERS = "https://mrltapes.com/pages/dealer-directory"
+_MRL_FLUTTER_URL = {6.3: "https://mrltapes.com/products/flutter-and-speed-test-tape",
+                    12.7: "https://mrltapes.com/products/flutter-and-speed-test-tape-1",
+                    25.4: "https://mrltapes.com/products/1-flutter-and-speed-test-tape",
+                    50.8: "https://mrltapes.com/products/2-flutter-and-speed-test-tape"}
+# 3150 Hz flutter & speed test tapes, MRL Publication 570: (width mm, ips) → catalog number
+_MRL_FLUTTER_PART = {(6.3, 3.75): "221-570-480-100", (6.3, 7.5): "231-570-480-107", (6.3, 15.0): "241-570-480-104",
+                     (6.3, 30.0): "251-570-480-101", (12.7, 3.75): "321-570-480-109", (12.7, 7.5): "331-570-480-106",
+                     (12.7, 15.0): "341-570-480-103", (12.7, 30.0): "351-570-480-100", (25.4, 3.75): "421-570-480-108",
+                     (25.4, 7.5): "431-570-480-105", (25.4, 15.0): "441-570-480-102", (25.4, 30.0): "451-570-480-109",
+                     (50.8, 7.5): "531-570-480-104", (50.8, 15.0): "541-570-480-101"}
+
+
+def mrl_flutter(fmt: str, ips: float) -> tuple[str | None, str]:
+    """The MRL flutter & speed tape for a format and speed: (catalog number or None, product page)."""
+    from . import standards as S
+    w = S.FORMAT_BY_KEY.get(fmt, S.FORMATS[2])[2]
+    return _MRL_FLUTTER_PART.get((w, float(ips))), _MRL_FLUTTER_URL.get(w, MRL_SHOP)

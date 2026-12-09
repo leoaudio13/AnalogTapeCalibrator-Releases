@@ -137,11 +137,33 @@ def snap_freq(f: float, tol: float = 0.03) -> float | None:
     return float(best) if abs(f / best - 1) <= tol else None
 
 
-def response_freqs(ips: float, two_head: bool = False) -> list[float]:
-    """Stepped record-response frequencies for a speed (top end limited at slow speeds)."""
+EXT_FS = 88200.0          # from this interface rate on, responses are measured past 20 kHz
+EXT_TOP = 35000.0
+
+
+def extended(fs: float | None) -> bool:
+    return bool(fs) and fs >= EXT_FS
+
+
+def band_top(fs: float | None) -> float:
+    """Top of the measured / displayed response band: 35 kHz at 88.2 / 96 kHz and up, else 20 kHz."""
+    return EXT_TOP if extended(fs) else 20000.0
+
+
+def response_freqs(ips: float, two_head: bool = False, fs: float | None = None) -> list[float]:
+    """Stepped record-response frequencies for a speed (top end limited at slow speeds). At 88.2 / 96 kHz the
+    15 and 30 ips steps go on to 25 and 31.5 kHz (beyond the pass / fail range — head and gap behaviour)."""
     top = {1.875: 10000, 3.75: 12500, 7.5: 16000, 15.0: 20000, 30.0: 20000}.get(ips, 20000)
     base = [31.5, 40, 50, 63, 80, 100, 125, 160, 200, 250, 500, 1000, 2000, 4000, 6300, 8000, 10000, 12500, 16000, 20000]
-    return [f for f in base if f <= top]
+    out = [f for f in base if f <= top]
+    if extended(fs) and ips >= 15.0:
+        out += [25000.0, 31500.0]
+    return out
+
+
+def pass_top(ips: float) -> float:
+    """Top of the pass / fail range of a response (the standard band for the speed)."""
+    return response_freqs(ips)[-1]
 
 
 # --------------------------------------------------------------------------- flutter weighting (IEC 60386 / DIN 45507) ⚠

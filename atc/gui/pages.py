@@ -255,7 +255,7 @@ class GeneratorPage(QWidget):
         if not self.isVisible():
             return
         on = self.state.owner == "gen" and self.state.engine is not None and self.state.engine.source is not None
-        self.status.setText(f"<span style='color:#3DDC84'>● {L('Đang phát', 'Playing')}</span>" if on else
+        self.status.setText(f"<span style='color:{theme.CHANNEL}'>● {L('Đang phát', 'Playing')}</span>" if on else
                             f"<span style='color:{theme.MUTED}'>○ {L('Đã dừng', 'Stopped')}</span>")
 
     def _tracks(self):
@@ -379,9 +379,16 @@ class AudioPage(QWidget):
         self.out_dev = QComboBox()
         lv.addWidget(row(L("Ngõ vào", "Input"), self.in_dev))
         lv.addWidget(row(L("Ngõ ra", "Output"), self.out_dev))
-        self.rate = combo([(f"{r / 1000:g} kHz", r) for r in RATES], state.cfg.fs)
+        self.rate = combo([(L("Theo interface", "Interface rate"), 0)] + [(f"{r / 1000:g} kHz", r) for r in RATES],
+                          state.cfg.fs)
         self.buf = combo(BUFFERS, state.cfg.blocksize)
         lv.addWidget(row(L("Tần số lấy mẫu", "Sample rate"), self.rate))
+        lv.addWidget(hint(L("‘Theo interface’ dùng tần số đang đặt trên interface — nhiều interface USB chỉ đổi được trong "
+                           "bảng điều khiển của nó hoặc Audio MIDI Setup (Mac); đổi xong bấm Quét lại. 88,2 / 96 kHz: "
+                           "đáp tuyến đo tới 35 kHz.",
+                           "‘Interface rate’ uses the rate set on the interface — many USB interfaces can only be switched "
+                           "in their own control panel or Audio MIDI Setup (Mac); press Rescan after changing it. "
+                           "88.2 / 96 kHz: responses are measured up to 35 kHz.")))
         lv.addWidget(row(L("Bộ đệm (buffer)", "Buffer"), self.buf))
         self.n_in = int_spin(state.cfg.n_in, 1, 64)
         self.n_out = int_spin(state.cfg.n_out, 1, 64)
@@ -419,7 +426,7 @@ class AudioPage(QWidget):
         root.addWidget(right, 1)
         self.api.currentIndexChanged.connect(self._api_changed)
         self.b_apply.clicked.connect(self.apply)
-        self.b_refresh.clicked.connect(self.populate)
+        self.b_refresh.clicked.connect(self.rescan)
         self.b_close.clicked.connect(self._close)
         state.engineChanged.connect(self._status)
         self.timer = QTimer(self)
@@ -427,6 +434,17 @@ class AudioPage(QWidget):
         self.timer.timeout.connect(self._meters)
         self.timer.start()
         self.populate()
+        self._status()
+
+    def rescan(self):
+        """Restart PortAudio (new devices, a rate changed on the interface), then reopen what was open."""
+        was = self.state.engine is not None and not self.state.is_demo
+        if was:
+            self.state.stop_engine()
+        audio.rescan()
+        self.populate()
+        if was:
+            self.state.start_engine()
         self._status()
 
     def populate(self):
@@ -478,7 +496,11 @@ class AudioPage(QWidget):
         if eng is None:
             self.status.setText(L("Chưa mở thiết bị.", "No device open."))
         else:
-            self.status.setText(f"<b>{audio.shown(cfg.api)}</b><br>{audio.shown(cfg.in_name)} → {audio.shown(cfg.out_name)}<br>{int(eng.fs)} Hz · "
+            rate = f"{int(eng.fs)} Hz" + (L(" (theo interface)", " (interface rate)") if not cfg.fs else "")
+            if getattr(eng, "device_fs", eng.fs) != eng.fs:
+                rate += " · " + L(f"thiết bị chạy {eng.device_fs / 1000:g} kHz (hệ điều hành chuyển đổi)",
+                                  f"device runs at {eng.device_fs / 1000:g} kHz (converted by the OS)")
+            self.status.setText(f"<b>{audio.shown(cfg.api)}</b><br>{audio.shown(cfg.in_name)} → {audio.shown(cfg.out_name)}<br>{rate} · "
                                 f"{eng.n_in} in / {eng.n_out} out · {L('độ trễ', 'latency')} {eng.latency_s() * 1000:.0f} ms")
 
     def _meters(self):
@@ -508,8 +530,9 @@ class LogPage(QWidget):
                        + L("cân chỉnh máy băng cối analog với băng hiệu chuẩn (NAB / CCIR)",
                            "analog tape machine alignment with calibration tapes (NAB / CCIR)") +
                        f"<br>{L('Thiết kế &amp; phát triển', 'Designed &amp; developed by')} {AUTHOR} · {COMPANY} · "
-                       f"<i style='color:{theme.ACCENT}'>{SLOGAN}</i><br>"
+                       f"<i style='color:{theme.ACCENT_TEXT}'>{SLOGAN}</i><br>"
                        f"<span style='color:{theme.MUTED}'>PortAudio: {pa}</span>")
+        about.setText(theme.sz(about.text()))
         about.setTextFormat(Qt.TextFormat.RichText)
         about.setWordWrap(True)
         v.addWidget(about)

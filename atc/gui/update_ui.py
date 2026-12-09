@@ -46,6 +46,7 @@ class UpdateDialog(QDialog):
                       + f"<br><span style='color:{theme.MUTED};'>"
                       + L(f"Bạn đang dùng {VERSION}", f"You have {VERSION}")
                       + (f" · {rel.published}" if rel.published else "") + "</span>")
+        head.setText(theme.sz(head.text()))
         head.setTextFormat(Qt.TextFormat.RichText)
         v.addWidget(head)
         v.addWidget(QLabel(L("Có gì mới:", "What's new:")))
