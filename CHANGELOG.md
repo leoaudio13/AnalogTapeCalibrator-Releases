@@ -4,7 +4,7 @@
 - **Nine more languages:** 中文 (简体), 日本語, 한국어, Deutsch, Français, Italiano, Español, Polski and Nederlands,
   alongside English and Tiếng Việt. Choose the language in the header; the app restarts in it and keeps the open
   session. The translations are new — corrections from native speakers are welcome.
-- **Language switch keeps your work:** the open alignment session is restored after the restart.
+- **Language switch keeps your work:** the open alignment session and the step you were on come back after the restart.
 - **Follow the tape saves the response:** when the tape moves on from the frequency section, the measured response
   is saved automatically (once all but at most one tone are measured).
 - **Report "Before" values** are now recorded for azimuth, bias and record HF when the step starts, so the report
