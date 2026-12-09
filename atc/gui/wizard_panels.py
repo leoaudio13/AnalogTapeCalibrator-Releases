@@ -8,18 +8,40 @@ import time
 import numpy as np
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QColor
-from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QFileDialog, QHBoxLayout, QHeaderView, QLabel,
+from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QFileDialog, QGridLayout, QHBoxLayout, QHeaderView, QLabel,
                                QLineEdit, QProgressBar, QPushButton, QSplitter, QTableWidget, QTableWidgetItem, QVBoxLayout,
                                QWidget)
 
-from .. import analysis as A, machines, standards as S, tapes, wizard as W
+from .. import adjmap as AM, analysis as A, tapeprog as TP, machines, standards as S, tapes, wizard as W
 from ..i18n import L
 from ..setup import DBV_M10, volts_to_dbu
 from ..tapesim import HOLD_AZ10, HOLD_REF, hold_index_for
+from .tape_timeline import TAPE_STEPS, TapeTimeline
+from .adjmap_ui import AdjMapBox
 from . import theme
 from .common import LiveText, card, combo, dbl_spin, fmt, hint, int_spin, row, section
 from .plots import PlotView
 from .widgets import Capture, DeltaMeters, MeasureView, PhasePane, sgn, track_color
+
+
+def _prog_line(prog) -> str:
+    """'1 kHz 30 s → 500 Hz 20 s → … → 32 Hz … 20 kHz (13 × 10 s) → 1 kHz 30 s'."""
+    out, i = [], 0
+    while i < len(prog):
+        p = prog[i]
+        if p.role == "resp":
+            j = i
+            while j + 1 < len(prog) and prog[j + 1].role == "resp":
+                j += 1
+            run = prog[i:j + 1]
+            same = len({q.dur for q in run}) == 1
+            out.append(f"{run[0].label()} … {run[-1].label()} ({len(run)} × {run[0].dur:g} s)" if same and len(run) > 2
+                       else " → ".join(f"{q.label()} {q.dur:g} s" for q in run))
+            i = j + 1
+        else:
+            out.append(f"{p.label()} {p.dur:g} s")
+            i += 1
+    return " → ".join(out)
 
 
 def big_label(text: str = "") -> LiveText:
@@ -42,7 +64,20 @@ class StepPanel(QWidget):
         self.h_title.setObjectName("Title")
         self.v.addWidget(self.h_title)
         self.instr = hint("")
-        self.v.addWidget(self.instr)
+        self.adjbox = None
+        if key in AM.STEP_ADJ:
+            top = QHBoxLayout()
+            top.setContentsMargins(0, 0, 0, 0)
+            top.addWidget(self.instr, 1)
+            self.adjbox = AdjMapBox(page, key)
+            top.addWidget(self.adjbox, 0, Qt.AlignmentFlag.AlignTop)
+            self.v.addLayout(top)
+        else:
+            self.v.addWidget(self.instr)
+        self.timeline = None
+        if key in TAPE_STEPS:
+            self.timeline = TapeTimeline(page, key)
+            self.v.addWidget(self.timeline)
 
     # hooks
     def enter(self):
@@ -72,6 +107,16 @@ class StepPanel(QWidget):
             sim.recording = False
             sim.playing = True
             sim.hold = idx
+
+    def demo_hold_freq(self, freq: float, roles: tuple = (), legacy: int | None = None):
+        """Demo: loop the tape section that plays `freq` (preferring `roles` on a tape with a program)."""
+        sim = self.state.sim
+        if sim is None:
+            return
+        i = sim.hold_for(freq, roles) if sim.program else None
+        if i is None and sim.program:
+            i = sim.hold_for(freq)
+        self.demo_hold(i if i is not None else legacy)
 
     def demo_record(self, on: bool = True):
         sim = self.state.sim
@@ -118,6 +163,23 @@ class MachinePanel(StepPanel):
         v1.addWidget(row(L("Kiểu máy", "Heads"), self.heads))
         self.note = hint("")
         v1.addWidget(self.note)
+        v1.addWidget(section(L("Máy này có chỉnh", "Adjustments on this machine")))
+        self.adj: dict[str, QCheckBox] = {}
+        ah = QGridLayout()
+        ah.setContentsMargins(0, 0, 0, 0)
+        ah.setHorizontalSpacing(14)
+        names = dict(machines.ADJUSTMENTS)
+        for i, k in enumerate(machines.OPTIONAL_ADJUST):
+            en, vi = names[k]
+            cb = QCheckBox(L(vi, en))
+            cb.setToolTip(L("Bỏ chọn nếu máy không có nút chỉnh này: wizard sẽ chỉ kiểm tra, không yêu cầu chỉnh.",
+                            "Untick when the machine has no such adjustment: the wizard then checks it without asking "
+                            "you to adjust it."))
+            self.adj[k] = cb
+            ah.addWidget(cb, i // 2, i % 2)
+            cb.toggled.connect(self._adj_changed)
+        ah.setColumnStretch(2, 1)
+        v1.addLayout(ah)
         v1.addStretch(1)
 
         c2, v2 = card()
@@ -145,8 +207,22 @@ class MachinePanel(StepPanel):
         self.fringe = QCheckBox(L("Băng có bù fringing", "Tape is fringing-compensated"))
         v2.addWidget(self.fringe)
         self.catalog = QLineEdit()
-        self.catalog.setPlaceholderText("21T204, 31J219, …")
-        v2.addWidget(row(L("Mã catalog", "Catalog no."), self.catalog))
+        self.catalog.setPlaceholderText("21J403, 21T204, 31J219, …")
+        v2.addWidget(row(L("Mã catalog", "Catalog no."), self.catalog,
+                         L("Mã MRL 6 ký tự (vd. 21J403): app tự điền bề rộng, tốc độ, EQ, fluxivity, mức phần đáp tuyến và "
+                           "các tone trên băng theo đúng thứ tự.",
+                           "MRL 6-character number (e.g. 21J403): the app fills in width, speed, EQ, fluxivity, the "
+                           "frequency-section level and the tones on the tape in their order.")))
+        self.prog_txt = QLineEdit()
+        self.prog_txt.setPlaceholderText(L("để trống = theo loại băng; hoặc gõ: 1k/30, 10k/60, 16k/60, 50/60",
+                                           "empty = from the tape type; or type: 1k/30, 10k/60, 16k/60, 50/60"))
+        v2.addWidget(row(L("Tone trên băng", "Tones on the tape"), self.prog_txt,
+                         L("Các tone theo thứ tự trên băng, tần số / giây (giây không bắt buộc). Dùng cho băng không phải MRL "
+                           "multifrequency hoặc khi tờ hướng dẫn của băng khác.",
+                           "The tape's tones in order, frequency / seconds (seconds optional). For tapes other than MRL "
+                           "multifrequency, or when your tape's sheet differs.")))
+        self.prog_info = hint("")
+        v2.addWidget(self.prog_info)
         self.summary = big_label()
         v2.addWidget(self.summary)
         v2.addStretch(1)
@@ -161,7 +237,8 @@ class MachinePanel(StepPanel):
             w.valueChanged.connect(self._changed)
         self.fringe.toggled.connect(self._changed)
         self.serial.editingFinished.connect(self._changed)
-        self.catalog.editingFinished.connect(self._changed)
+        self.catalog.editingFinished.connect(self._catalog_changed)
+        self.prog_txt.editingFinished.connect(self._changed)
         self.load()
 
     def load(self):
@@ -186,8 +263,57 @@ class MachinePanel(StepPanel):
         self.sec_db.setValue(ct.freq_section_db)
         self.fringe.setChecked(ct.fringing_comp)
         self.catalog.setText(ct.catalog)
+        self.prog_txt.setText(ct.program_text)
+        self._load_adj()
         self._loading = False
         self._summary()
+
+    def _load_adj(self):
+        for k, cb in self.adj.items():
+            cb.blockSignals(True)
+            cb.setChecked(self.s.has(k))
+            cb.blockSignals(False)
+
+    def _adj_changed(self, *_):
+        if self._loading:
+            return
+        self.s.no_adjust = [k for k, cb in self.adj.items() if not cb.isChecked()] + \
+            [k for k in self.s.no_adjust if k not in self.adj]
+        self.state.save_setup()
+
+    def _catalog_changed(self):
+        """An MRL 6-digit number fills in the tape (and the machine speed / EQ when the machine has them)."""
+        if self._loading:
+            return
+        part = TP.decode_mrl(self.catalog.text())
+        self._mrl_msg = ""
+        if part is not None:
+            self._loading = True
+            self._sel(self.maker, "MRL")
+            self._sel(self.kind, "multi")
+            self._sel(self.flux, part.flux)
+            self.sec_db.setValue(part.section_db)
+            self.fringe.setChecked(part.fringing_comp)
+            self.catalog.setText(part.part)
+            self.prog_txt.setText("")
+            msgs = []
+            if self.speed.findData(float(part.ips)) >= 0:
+                self._sel(self.speed, float(part.ips))
+                self._fill_eq(machines.by_key(self.machine.currentData()), False)
+            else:
+                msgs.append(L(f"máy không có tốc độ {part.ips:g} ips", f"the machine has no {part.ips:g} ips"))
+            if self.eq.findData(part.eq) >= 0:
+                self._sel(self.eq, part.eq)
+            elif part.ips != 3.75:
+                msgs.append(L(f"máy không có EQ {part.eq}", f"the machine has no {part.eq} EQ"))
+            if S.width_label(self.fmt.currentData()) != part.width:
+                msgs.append(L(f"băng {part.width} — định dạng máy khác", f"{part.width} tape — the machine format differs"))
+            if not part.listed:
+                msgs.append(L("mã suy từ quy tắc đặt mã của MRL — đối chiếu tờ hướng dẫn kèm băng",
+                              "number built from MRL's numbering pattern — check it against the tape's sheet"))
+            self._mrl_msg = part.describe() + ((" · ⚠ " + "; ".join(msgs)) if msgs else "")
+            self._loading = False
+        self._changed()
 
     @staticmethod
     def _sel(cb, data):
@@ -239,6 +365,8 @@ class MachinePanel(StepPanel):
         if self._loading:
             return
         self._fill_machine(keep=False)
+        self.s.no_adjust = list(machines.by_key(self.machine.currentData()).no_adjust)
+        self._load_adj()
         self._changed()
 
     def _changed(self, *_):
@@ -281,6 +409,7 @@ class MachinePanel(StepPanel):
         ct.freq_section_db = self.sec_db.value()
         ct.fringing_comp = self.fringe.isChecked()
         ct.catalog = self.catalog.text().strip()
+        ct.program_text = self.prog_txt.text().strip()
         while len(s.in_map) < s.tracks:
             s.in_map.append(len(s.in_map))
         while len(s.out_map) < s.tracks:
@@ -291,6 +420,22 @@ class MachinePanel(StepPanel):
 
     def _summary(self):
         s = self.s
+        prog = s.cal_tape.program()
+        if s.cal_tape.program_text.strip() and not prog:
+            ptxt = f"<span style='color:{theme.DANGER}'>" + L("Không đọc được danh sách tone (vd. 1k/30, 10k/60, 50/60).",
+                                                              "Can't read the tone list (e.g. 1k/30, 10k/60, 50/60).") + "</span>"
+        elif prog:
+            tot = TP.duration(prog)
+            ptxt = (f"<b>{L('Trên băng', 'On the tape')}</b> ({len(prog)} {L('phần', 'sections')}, ≈ {tot / 60:.0f} min): "
+                    + _prog_line(prog))
+            tip = TP.advice(prog)
+            if tip:
+                ptxt += f"<br><span style='color:{theme.WARN}'>{tip}</span>"
+        else:
+            ptxt = L("Không biết thứ tự tone trên băng này — gõ danh sách tone để app theo đúng băng.",
+                     "The tone order on this tape is unknown — type its tone list so the app can follow the tape.")
+        msg = getattr(self, "_mrl_msg", "")
+        self.prog_info.setText((msg + "<br>" if msg else "") + ptxt)
         tgt = s.repro_target_dbu()
         self.summary.setText(
             f"<b>{L('Băng hiệu chuẩn cần dùng', 'calibration tape to use')}:</b> {s.cal_tape.describe()}<br>"
@@ -882,6 +1027,7 @@ class LevelPanel(StepPanel):
                            "Blank tape, machine in <b>Record</b>, monitoring <b>Repro</b>. The app sends 1 kHz at OL into "
                            "the machine. Adjust <b>Record level / Record cal</b> on every track to the centre."),
         }
+        self._texts = texts
         self.instr.setText(texts.get(key, ""))
         self.tgt = W.target_for(key, self.s)
         self.info = big_label()
@@ -920,9 +1066,39 @@ class LevelPanel(StepPanel):
         self._last_frame = None
         self._have_before = False
 
+    def _hf_freqs(self) -> list[float]:
+        """Tones this tape offers for HF EQ (≥ 8 kHz at the frequency-section level); 10 kHz without a program."""
+        fo = self.state.follower
+        fl = sorted({sec.freq for sec in fo.prog if sec.hf}) if fo is not None else []
+        return fl or [10000.0]
+
+    def _accept_freq(self, fr) -> float | None:
+        """The tape tone this step accepts that matches the frame, or None."""
+        if not fr.valid:
+            return None
+        fo = self.state.follower
+        sp = fo.speed if fo is not None and fo.speed_known else 1.0
+        cands = self._hf_freqs() if self.key == "rep_hf" else [self.tgt.freq]
+        for f in cands:
+            if abs(fr.freq / (f * sp) - 1) <= (0.03 if sp != 1.0 else 0.05):
+                return f
+        return None
+
     def enter(self):
         self.tgt = W.target_for(self.key, self.s)
         self.meters.tol = self.tgt.tol
+        txt = self._texts.get(self.key, "")
+        fo = self.state.follower
+        if self.key == "rep_hf" and fo is not None:
+            hf = [sec for sec in fo.prog if sec.hf]
+            az = [sec for sec in hf if sec.role in TP.AZ_ROLES]
+            txt = L("Vặn <b>Repro HF EQ</b> (treble) từng track về giữa trên tone HF của băng: ",
+                    "Adjust <b>Repro HF EQ</b> (treble) on each track to the centre on the tape's HF tones: ") + \
+                ", ".join(f"<b>{sec.label()}</b> ({sec.dur:g} s)" for sec in (az or hf)[:4])
+            tip = TP.advice(fo.prog)
+            if tip:
+                txt += "<br>" + tip
+        self.instr.setText(txt)
         self._ok_since = None
         self._have_before = self.key in self.state.session.records
         self._rel_view()
@@ -930,7 +1106,10 @@ class LevelPanel(StepPanel):
             self.demo_record(True)
             self.state.play_tone(self.tgt.freq, W.gen_level_db(self.key, self.s), owner="wizard")
         else:
-            self.demo_hold(HOLD_REF if self.key == "rep_level" else hold_index_for(10000.0))
+            if self.key == "rep_level":
+                self.demo_hold_freq(1000.0, ("ref",), HOLD_REF)
+            else:
+                self.demo_hold_freq(10000.0, ("az_10k", "resp"), hold_index_for(10000.0))
 
     def leave(self):
         if self.record_step:
@@ -1009,8 +1188,22 @@ class LevelPanel(StepPanel):
                 self.info.setText(warn + L("Phát tone 1 kHz (reference fluxivity) của băng hiệu chuẩn.",
                                            "Play the calibration tape's 1 kHz reference-fluxivity tone."))
             return
-        if not fr.valid or abs(fr.freq / tgt.freq - 1) > 0.05:
-            want = f"{tgt.freq:g} Hz"
+        acc = self._accept_freq(fr) if not self.record_step else (tgt.freq if fr.valid and
+                                                                 abs(fr.freq / tgt.freq - 1) <= 0.05 else None)
+        fo = self.state.follower
+        if acc is not None and self.key == "rep_level" and fo is not None and fo.active and fo.current() is not None:
+            cs = fo.current()
+            if cs.role not in ("ref", "ref_end") and abs(cs.level_db) > 0.5:
+                self.info.setText(f"<span style='color:{theme.WARN}'>" + L(
+                    f"Đây là 1 kHz của phần đáp tuyến ({cs.level_db:+.0f} dB) — dùng tone reference ở đầu / cuối băng.",
+                    f"This is the frequency-section 1 kHz ({cs.level_db:+.0f} dB) — use the reference tone at the start / "
+                    "end of the tape.") + "</span>")
+                self.meters.set_data(names, [None] * len(names))
+                self._ok_since = None
+                return
+        if acc is None:
+            want = " / ".join(f"{f / 1000:g} kHz" if f >= 1000 else f"{f:g} Hz" for f in
+                              (self._hf_freqs() if self.key == "rep_hf" else [tgt.freq]))
             got = f"{fr.freq:,.0f} Hz" if fr.valid else L("không có tone", "no tone")
             self.info.setText(f"<span style='color:{theme.WARN}'>" + L(f"Cần tone {want} — đang nhận: {got}",
                                                                         f"Waiting for {want} — receiving: {got}") + "</span>"
@@ -1116,7 +1309,7 @@ class AzimuthPanel(StepPanel):
             self.demo_record(True)
             self.state.play_tone(self.freq.currentData(), S.hf_test_level_db(self.s.ips), owner="wizard")
         else:
-            self.demo_hold(HOLD_AZ10)
+            self.demo_hold_freq(16000.0, ("az_fine",), HOLD_AZ10)
 
     def leave(self):
         if self.record_step:
@@ -1236,18 +1429,59 @@ class ResponsePanel(StepPanel):
 
     def _clear(self):
         self.col.clear()
+        fo = self._fo()
+        if fo is not None:
+            for sec, r in zip(fo.prog, fo.results):
+                if sec.role == "resp":
+                    r.clear()
         self.view.clear(keep_ref=True)
         self._tf = None
         self._ema = {}
 
+    def _fo(self):
+        """The tape follower when this is the repro step and the tape has a frequency-response section."""
+        fo = self.state.follower
+        if self.record_step or fo is None or not any(sec.role == "resp" for sec in fo.prog):
+            return None
+        return fo
+
+    def _lf_note(self) -> str:
+        s = self.s
+        if self.record_step:
+            if not s.has("rec_lf"):
+                return L(" Máy này không có chỉnh LF (bass) khi ghi: phần LF chỉ để kiểm tra.",
+                         " This machine has no record LF (bass) EQ: the LF part is a check only.")
+            return ""
+        if not s.has("rep_lf"):
+            return L(" <b>Máy này không có chỉnh bass khi phát (repro LF EQ)</b>: phần LF chỉ để kiểm tra, không chỉnh — "
+                     "đánh giá đạt/không tính từ 200 Hz.",
+                     " <b>This machine has no playback bass EQ (repro LF)</b>: the LF part is checked, not adjusted — "
+                     "pass / fail counts from 200 Hz up.")
+        return ""
+
     def enter(self):
         self.view.set_tracks(self.s.track_names())
+        base = self._base_instr if hasattr(self, "_base_instr") else self.instr.text()
+        self._base_instr = base
+        extra = self._lf_note()
+        fo = self._fo()
+        if fo is not None:
+            extra += L(" App đo từng tone đúng theo thứ tự trên băng (" +
+                       ", ".join(sec.label() for sec in fo.prog if sec.role == "resp") + ").",
+                       " The app measures each tone in the tape's own order (" +
+                       ", ".join(sec.label() for sec in fo.prog if sec.role == "resp") + ").")
+        self.instr.setText(base + extra)
         if self.record_step:
             self.demo_record(True)
         else:
             self.demo_hold(None)
-            if self.state.sim is not None and self.page.follow_demo:
-                self.state.sim.t = sum(p[2] + 0.4 for p in self.state.sim._mrl_plan()[:3])   # start of the freq section
+            sim = self.state.sim
+            if sim is not None and self.page.follow_demo:
+                if sim.program:
+                    first = next((i for i, p in enumerate(sim.program) if p.role == "resp"), 0)
+                    sim.t = sim.section_start(first)                       # start of the frequency section
+                else:
+                    sim.t = sum(p[2] + 0.4 for p in sim._mrl_plan()[:3])
 
     def leave(self):
         if self.record_step and self.b_run.isChecked():
@@ -1349,6 +1583,19 @@ class ResponsePanel(StepPanel):
     def on_frame(self, fr):
         if self.record_step:
             return
+        fo = self._fo()
+        if fo is not None:
+            self._draw_follow(fo)
+            if fr.valid and len(fr.ch) > 1:
+                names = self.s.track_names()
+                k = min(self.view.other_track(), len(fr.ch) - 1)
+                self.view.set_xy_tone(fr, self.s.ref_track, k, f"{names[self.s.ref_track]} ↔ {names[k]} · {fr.freq:,.0f} Hz")
+            n_ok = len(fo.response())
+            n_all = sum(1 for sec in fo.prog if sec.role == "resp")
+            cur = fo.current()
+            self.view.set_info((f"{cur.label()} · " if cur is not None and fo.active else "") +
+                               f"{n_ok}/{n_all} " + L("tone đã đo", "tones measured"))
+            return
         if fr.valid:
             self.col.add(fr, 25)
             self._draw_points()
@@ -1371,8 +1618,27 @@ class ResponsePanel(StepPanel):
             self.view.set_track(i, names[i], f, lv - ref, np.array([p.phase_deg[i] for p in pts]), points=True)
         self._summary_from_curves()
 
-    def _ref_level(self, i):
-        lv1k = self.col.level_at(1000.0, i, 1 / 24)
+    def _draw_follow(self, fo):
+        pts = fo.response()
+        if not pts:
+            return
+        names = self.s.track_names()
+        f = np.array([p[0] for p in pts])
+        nch = len(pts[0][1])
+        one_k = next((p for p in pts if p[0] == 1000.0), None)
+        for i in range(min(nch, len(names))):
+            lv = np.array([p[1][i] for p in pts])
+            ref = one_k[1][i] if (self.norm.isChecked() and one_k is not None) else self._ref_level(i, absolute=True)
+            self.view.set_track(i, names[i], f, lv - ref, np.array([p[2][i] for p in pts]), points=True)
+        self._summary_from_curves()
+        miss = fo.missing()
+        if miss:
+            self.summary.setText(self.summary.text() + " · " + L("chưa đo", "missing") + ": " +
+                                 ", ".join(sec.label() for sec in miss) +
+                                 L(" — phát lại các phần đó", " — play those sections again"))
+
+    def _ref_level(self, i, absolute: bool = False):
+        lv1k = None if absolute else self.col.level_at(1000.0, i, 1 / 24)
         if self.norm.isChecked() and lv1k is not None:
             return lv1k
         # absolute: re the expected frequency-section level (repro) or −10 dB re OL (record)
@@ -1390,13 +1656,14 @@ class ResponsePanel(StepPanel):
             t = self.view.resp.traces.get(f"t{i}")
             if t is None:
                 continue
-            sel = (t.x >= (200 if not self.record_step else 40)) & (t.x <= top * 0.8) & np.isfinite(t.y)
+            lo_f = 200 if (not self.record_step or not self.s.has("rec_lf")) else 40
+            sel = (t.x >= lo_f) & (t.x <= top * 0.8) & np.isfinite(t.y)
             if np.any(sel):
                 d = float(np.max(np.abs(t.y[sel])))
                 dev.append(d)
                 parts.append(f"{names[i]}: ±{d:.1f} dB")
         if parts:
-            lo = 200 if not self.record_step else 40
+            lo = 200 if (not self.record_step or not self.s.has("rec_lf")) else 40
             self.summary.setText(L(f"Lệch lớn nhất {lo:g} Hz – {top * 0.8 / 1000:g} kHz: ", f"Max deviation "
                                    f"{lo:g} Hz – {top * 0.8 / 1000:g} kHz: ") + " · ".join(parts))
         self._dev = dev

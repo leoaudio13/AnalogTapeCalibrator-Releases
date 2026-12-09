@@ -27,6 +27,8 @@ class AlignSetup:
     ref_track: int = 0
     operator: str = ""
     notes: str = ""
+    no_adjust: list[str] = field(default_factory=list)   # adjustments this machine lacks (machines.ADJUSTMENTS keys)
+    follow_tape: bool = True                             # repro steps follow the calibration tape's sections
 
     # ------------------------------------------------------------------ derived
     @property
@@ -66,6 +68,10 @@ class AlignSetup:
     @property
     def span_mm(self) -> float:
         return S.track_span_mm(self.fmt)
+
+    def has(self, adj: str) -> bool:
+        """The machine has this adjustment (e.g. "rep_lf")."""
+        return adj not in self.no_adjust
 
     def track_names(self) -> list[str]:
         if self.tracks == 2:

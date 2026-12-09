@@ -1,5 +1,33 @@
 # AnalogTapeCalibrator — changelog
 
+## 0.5.0 (2026-12-09)
+Thank you to **Ralph Zund** (audio engineer and studio owner, Switzerland) for testing on his Studer machines and
+for the suggestions and feedback that shaped this release.
+
+- **Calibration tape by MRL part number:** type an MRL 6-character number (e.g. 21J403) and the app fills in the tape
+  width, speed, EQ, reference fluxivity, frequency-section level and fringing compensation, sets the machine to the
+  tape's speed and EQ, and knows every tone on the tape in its order (MRL Publication 101). Any other tape: type its
+  tone list, e.g. `1k/30, 10k/60, 16k/60, 50/60` (frequency / seconds).
+- **The wizard follows the tape:** the repro steps show the tape section by section — what is playing, time left,
+  what comes next and what is already measured. With *Follow the tape* on, the wizard moves to the step that uses the
+  section now playing (reference tone → Repro level, azimuth tones → Repro azimuth, frequency section → Repro
+  response).
+- **HF EQ on tapes with a short 10 kHz tone:** on ¼" MRL multifrequency tapes 10 kHz plays for only 10 s, so the HF
+  step also accepts the tape's 8 kHz and 16 kHz azimuth-section tones (20 s each) and says so.
+- **Repro response measured section by section,** each tone at its own frequency, in the tape's order, with the tape
+  speed taken from the reference tone. This fixes incomplete curves and jumps in the graph: voice announcements,
+  the 1 kHz reference tone, a tape-speed error (which split one tone into two points) and mains hum under the low
+  tones no longer get into the curve. Tones not yet measured are listed.
+- **Machine adjustments:** every machine knows which adjustments it has. The Studer C37 has no playback bass EQ, so
+  its repro LF is checked, not adjusted. Machine & tapes has switches for repro LF, record LF, record HF and record
+  azimuth.
+- **Where to adjust:** add a photo of a machine's alignment controls and click each control once; every step then
+  highlights the control to turn (click the photo for a large view). A map can be exported and imported as one
+  `.atcmap` file to share with others. No pictures ship with the app.
+- **New machine:** Otari BX-56.
+- Repro level warns when the frequency section's 1 kHz (at a different level) is playing instead of the reference
+  tone.
+
 ## 0.4.2 (2026-12-08)
 - **More machines:** Studer A62, B62 and C37; Telefunken M5 / M5A, M5B / M5C, M10 / M10A, M15 and Magnetophon T9;
   Philips EL3500 / EL3501 / EL3503, N4520 and N4522; ABE AG30 / AG31 and WG30 / WG31 (playback only). Speeds and

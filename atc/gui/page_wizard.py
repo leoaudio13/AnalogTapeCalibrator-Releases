@@ -1,16 +1,19 @@
 """Calibration wizard: step list on the left (✓ / ● / ○), the active step in the middle, Back / Next at the bottom."""
 from __future__ import annotations
 
+import time
+
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QPushButton,
                                QStackedWidget, QVBoxLayout, QWidget)
 
-from .. import wizard as W
+from .. import tapeprog as TP, wizard as W
 from ..i18n import L
 from . import theme
 from .common import ask
 from .state import AppState
+from .tape_timeline import TAPE_STEPS
 from .wizard_panels import (AzimuthPanel, BiasPanel, BlankPanel, FlutterPanel, InterfacePanel, LevelCalPanel, LevelPanel,
                             MachinePanel, PerfPanel, PreparePanel, ProgramPanel, RecHfPanel, ReportPanel, ResponsePanel)
 
@@ -67,11 +70,14 @@ class WizardPage(QWidget):
         self._make_panels()
         self.steps: list[str] = []
         self.cur = ""
+        self._auto = False
+        self._manual_t = 0.0
         self.list.currentRowChanged.connect(self._row)
         self.b_back.clicked.connect(lambda: self._go(-1))
         self.b_next.clicked.connect(lambda: self._go(+1))
         state.frame.connect(self._frame)
         state.setupChanged.connect(self._setup_changed)
+        state.tapeSection.connect(self._tape_section)
         self.rebuild()
         self.list.setCurrentRow(0)
 
@@ -189,6 +195,9 @@ class WizardPage(QWidget):
             except Exception:  # noqa: BLE001
                 pass
         self.cur = key
+        if not self._auto:
+            self._manual_t = time.monotonic()        # chosen by hand: following waits a moment
+        self.state.follow_active = key in TAPE_STEPS
         p = self.panel(key)
         self.stack.setCurrentWidget(p)
         try:
@@ -214,6 +223,30 @@ class WizardPage(QWidget):
         except Exception as e:  # noqa: BLE001
             self.state.log.emit(f"{self.cur}: {e}")
 
+    def _tape_section(self, i: int):
+        """Follow the tape: the calibration tape moved on to section i — show the step that uses it."""
+        s = self.state.setup
+        fo = self.state.follower
+        if not s.follow_tape or fo is None or self.cur not in TAPE_STEPS or not self.isVisible():
+            return
+        sec = fo.prog[i]
+        want = TP.ROLE_STEP.get(sec.role)
+        if want is None or want == self.cur or want not in self.steps:
+            return
+        if self.cur == "rep_hf" and sec.role in TP.AZ_ROLES + ("az_gain", "az_gain2"):
+            return                      # the azimuth-section tones are also the HF EQ tones: stay
+        if self.cur == "rep_hf" and sec.role == "resp" and sec.hf:
+            return
+        if time.monotonic() - self._manual_t < 3.0:
+            return                      # the user just chose this step: don't pull them away on a passing section
+        self.state.log.emit(L(f"Băng: {sec.label()} ({sec.role_name()}) → {W.step_title(want)}",
+                              f"Tape: {sec.label()} ({sec.role_name()}) → {W.step_title(want)}"))
+        self._auto = True
+        try:
+            self._select(want)
+        finally:
+            self._auto = False
+
     def _setup_changed(self):
         steps = W.steps_for(self.state.setup)
         if steps != self.steps:
@@ -226,6 +259,7 @@ class WizardPage(QWidget):
         self.rebuild()
 
     def hideEvent(self, e):
+        self.state.follow_active = False
         if self.cur:
             try:
                 self.panel(self.cur).leave()
@@ -235,6 +269,7 @@ class WizardPage(QWidget):
 
     def showEvent(self, e):
         super().showEvent(e)
+        self.state.follow_active = self.cur in TAPE_STEPS
         if self.cur:
             try:
                 self.panel(self.cur).enter()

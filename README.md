@@ -38,8 +38,13 @@ for a menu entry. The app tells you when a new version is out; download it from 
   - channel-match the inputs with a Y-cable (level and timing);
   - set a pad and get a headroom check for studio levels;
   - or work relative to the calibration tape when no meter is at hand.
-- A machine library (Studer, Ampex, Otari, MCI, Revox, Technics, Tascam, Nagra …) and blank tape stocks with
-  overbias defaults.
+- Calibration tapes by part number: type an MRL number (e.g. 21J403) and the app knows the tape's parameters and
+  every tone on it in order; any other tape: type its tone list. The repro steps follow the tape section by section
+  and measure each tone at its own frequency.
+- A machine library (Studer, Telefunken, Ampex, Otari, MCI, Revox, Philips, Technics, Tascam, Nagra …) that knows
+  which adjustments each machine has, and blank tape stocks with overbias defaults.
+- "Where to adjust" maps: your photo of a machine's alignment controls with a marker per control; each step
+  highlights the one to turn. Maps are shared as `.atcmap` files.
 - A built-in demo tape machine with virtual adjustment pots, so you can try every step without a machine.
 - English and Vietnamese.
 
@@ -92,6 +97,8 @@ QT_QPA_PLATFORM=offscreen python tests/test_gui_smoke.py   # whole GUI with the 
 |---|---|
 | `atc/analysis.py` | tone / phase / THD analysis, flutter demodulation, periodic-noise transfer function, channel match |
 | `atc/standards.py`, `tapes.py`, `machines.py` | fluxivity and EQ standards, calibration tapes, blank tapes, machine library |
+| `atc/tapeprog.py` | calibration-tape programs, MRL part numbers, the tape follower |
+| `atc/adjmap.py` | "where to adjust" maps (photo + markers, `.atcmap` files) |
 | `atc/wizard.py`, `session.py` | wizard steps, targets, pass / fail, `.atcal` sessions, HTML report |
 | `atc/ifacecal.py` | DMM interface calibration and certificate |
 | `atc/tapesim.py` | the demo tape machine |

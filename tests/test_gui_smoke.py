@@ -15,6 +15,7 @@ sys.path.insert(0, ROOT)
 def run(lang: str) -> int:
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     os.environ["ATC_SETTINGS_INI"] = os.path.join(tempfile.mkdtemp(prefix="atc-gui-"), "s.ini")
+    os.environ["ATC_DOCS_DIR"] = tempfile.mkdtemp(prefix="atc-docs-")      # sessions / maps never in the real Documents
     os.environ["ATC_UPDATE_CHECK"] = "0"
     from atc import i18n
     i18n.set_lang(lang)
@@ -31,10 +32,11 @@ def run(lang: str) -> int:
         import types
         from PySide6 import tick_timers
         from atc import audio as _audio
-        from atc.gui import wizard_panels as _wp
+        from atc.gui import page_wizard as _pw, wizard_panels as _wp
         _orig = _audio.make_engine
         _audio.make_engine = lambda cfg, realtime=True: _orig(cfg, realtime=False)
         _wp.time = types.SimpleNamespace(monotonic=lambda: clock[0], strftime=time.strftime)
+        _pw.time = types.SimpleNamespace(monotonic=lambda: clock[0])
     app = setup_app([sys.argv[0]])
     w = MainWindow(start_engine=False)
     st = w.state
@@ -68,6 +70,7 @@ def run(lang: str) -> int:
 
     wiz = w.p_wizard
     sim = st.sim
+    st.setup.follow_tape = False                          # steps stay where the test puts them (on only in its own test)
     check(w.dock.isVisible(), "demo dock visible")
     check(len(wiz.steps) == 17, f"3-head: 17 steps ({len(wiz.steps)})")
 
@@ -148,22 +151,24 @@ def run(lang: str) -> int:
     check(st.session.records.get("rep_hf") is not None and st.session.records["rep_hf"].ok, "repro HF saved ok")
     _ = hp
 
-    # ---- repro response from the MRL tape (shortened sections for the test)
-    orig = sim._mrl_plan
-
-    def short_plan():
-        return [(f, lv, 0.9) for f, lv, _d in orig()]
-    sim._mrl_plan = short_plan
+    # ---- repro response: the demo plays the tape's own program (short tones for the test) with voice-like
+    # announcements in the gaps; the tape follower measures every response section at its own frequency
+    sim.prog_scale, sim.min_tone, sim.gap = 0.0, 2.0, 0.6
     goto("rep_resp")
-    sim.t = sum(p[2] + 0.4 for p in short_plan()[:3])
-    pump(len(MRL_FREQ_SECTION) * 1.3 + 1.0)
     rp = wiz.panel("rep_resp")
-    pts = rp.col.points()
-    check(len(pts) >= 10, f"response points {len(pts)}")
+    fo = st.follower
+    check(fo is not None and sim.program, "calibration tape program known (MRL multifrequency)")
+    n_resp = sum(1 for p_ in fo.prog if p_.role == "resp")
+    pump(n_resp * 2.6 + 0.3)
+    pts = fo.response()
+    check(len(pts) >= n_resp - 1, f"response tones measured in tape order: {len(pts)}/{n_resp}")
     check("t0" in rp.view.resp.traces and "t1" in rp.view.resp.traces, "response traces")
+    ys = rp.view.resp.traces["t0"].y
+    check(np.all(np.abs(np.diff(ys[np.isfinite(ys)])) < 6), "response curve without jumps")
+    check(rp.timeline is not None and rp.timeline.isVisible(), "tape timeline shown")
     rp._save()
     check("rep_resp" in st.session.curves, "response curve saved")
-    sim._mrl_plan = orig
+    sim.prog_scale, sim.min_tone, sim.gap = 0.25, 1.5, 1.2
 
     # ---- flutter
     goto("flutter")
@@ -250,6 +255,59 @@ def run(lang: str) -> int:
     html = SS.report_html(st.session, {})
     check("Engineered for Clarity." in html, "report slogan")
 
+    # ---- calibration tape by MRL number, machine adjustments, follow the tape, adjustment photo (Ralph Zund)
+    goto("machine")
+    mp.machine.setCurrentIndex(mp.machine.findData("studer_c37"))
+    pump(0.2)
+    check(not st.setup.has("rep_lf") and not mp.adj["rep_lf"].isChecked(), "C37: no repro LF EQ")
+    mp.catalog.setText("21j403")
+    mp._catalog_changed()
+    pump(0.2)
+    ct = st.setup.cal_tape
+    check(ct.catalog == "21J403" and ct.flux == "355" and ct.freq_section_db == 0 and st.setup.ips == 15.0
+          and st.setup.eq == "IEC1", f"MRL 21J403 fills in the tape and machine speed / EQ ({ct.describe()})")
+    check("10 kHz" in mp.prog_info.text(), "short 10 kHz section advice shown")
+    check(st.follower is not None and len(st.follower.prog) == 18 and sim.program, "follower + demo use the 21J403 program")
+    goto("rep_resp")
+    rp = wiz.panel("rep_resp")
+    check("bass" in rp.instr.text(), "repro response: no-bass-EQ note for the C37")
+    hfp = wiz.panel("rep_hf")
+    goto("rep_hf")
+    check("16 kHz" in hfp.instr.text() and "8 kHz" in hfp.instr.text(), "HF EQ step names the tape's HF tones")
+    st.setup.follow_tape = True
+    goto("rep_resp")
+    pump(3.2)                                             # following waits 3 s after a step is chosen by hand
+    sim.hold = 3                                          # rewound to the 16 kHz azimuth tone
+    pump(2.0)
+    check(wiz.cur == "rep_az", f"follow the tape: azimuth tone → Repro azimuth ({wiz.cur})")
+    st.setup.follow_tape = False
+    sim.hold = None
+    mp.adj["rep_lf"].setChecked(True)
+    check(st.setup.has("rep_lf"), "adjustment switch saved")
+    if not fake:
+        from PySide6.QtGui import QImage
+        from atc import adjmap as AMx
+        from atc.gui.adjmap_ui import store_for
+        img = QImage(400, 300, QImage.Format.Format_RGB32)
+        img.fill(0x404040)
+        pfile = os.path.join(tempfile.mkdtemp(prefix="atc-img-"), "c37.png")
+        img.save(pfile)
+        am = AMx.AdjMap("studer_c37", "Studer C37")
+        am.set_marker("rep_hf", 0.3, 0.4, 0, "HF L")
+        am.set_marker("rep_level", 0.6, 0.4, -1)
+        store_for(st).save(am, pfile)
+        box = wiz.panel("rep_hf").adjbox
+        box.reload()
+        goto("rep_hf")
+        pump(0.2)
+        check(box.view.isVisible() and box.view.hi == ["rep_hf"] and box.view.pm is not None, "photo with Repro HF highlighted")
+        box.view.grab()
+        check("HF" in box.title.text(), f"where-to-adjust title ({box.title.text()})")
+    goto("machine")
+    mp.machine.setCurrentIndex(mp.machine.findData("studer_a810"))
+    pump(0.3)
+    check(st.setup.tracks == 2, "back to the Studer A810")
+
     # ---- plot drawing: off-screen segments are skipped, long traces are thinned to the pixel grid
     if not fake:
         from atc.gui.plots import PlotView
@@ -294,8 +352,16 @@ def run(lang: str) -> int:
     pump(1.5)
     check(sim.tracks == 8 or st.sim.tracks == 8, "8-track demo")
     goto("rep_level")
-    pump(2.0)
-    check(len(wiz.panel("rep_level").meters.names) == 8, "8 track meters")
+    for _ in range(30):                                   # a slow VM needs longer to reopen the stream with 8 channels
+        pump(0.2)
+        if len(wiz.panel("rep_level").meters.names) == 8:
+            break
+    lpx = wiz.panel("rep_level")
+    lfr = getattr(lpx, "_last_frame", None)
+    check(len(lpx.meters.names) == 8,
+          f"8 track meters (names {len(lpx.meters.names)}, step {wiz.cur}, tracks {st.setup.tracks}, sim {sim.tracks}, "
+          f"frame ch {len(lfr.ch) if lfr is not None else None}, in_map {st.setup.in_map}, "
+          f"rel {st.cal.relative}/{st.cal.rel_ready}, follow {st.setup.follow_tape}, engine {type(st.engine).__name__})")
 
     # ---- 0.3.0: interface mismatch → channel match (Y-cable) → relative (MRL) reference
     mp.tracks.setValue(2)

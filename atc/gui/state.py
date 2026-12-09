@@ -10,7 +10,7 @@ from pathlib import Path
 import numpy as np
 from PySide6.QtCore import QObject, QSettings, QStandardPaths, QTimer, Signal
 
-from .. import APP_NAME, COMPANY, analysis as A, audio, session as SS
+from .. import APP_NAME, COMPANY, analysis as A, audio, session as SS, tapeprog as TP
 from ..i18n import L
 from ..setup import AlignSetup, LevelCal
 from ..tapesim import SIM_IFACE_DBU, TapeSimEngine
@@ -31,6 +31,7 @@ class AppState(QObject):
     calChanged = Signal()
     frame = Signal(object)           # analysis.ToneFrame of the mapped tracks, ~10×/s
     sessionChanged = Signal()
+    tapeSection = Signal(int)        # the calibration-tape section now playing changed (index in the tape program)
 
     BLOCK = 16384          # long window: only used for tones below ~150 Hz (frequency resolution)
     FAST_S = 0.17          # analysis window for everything else (≈ 8192 samples at 48 kHz)
@@ -45,6 +46,10 @@ class AppState(QObject):
         self.cal = self._load_cal()
         self.session = SS.Session(self.setup, self.cal)
         self.tracker = A.ToneTracker()
+        self.follower: TP.TapeFollower | None = None   # which calibration-tape section is playing (repro steps)
+        self.follow_active = False                      # fed only while a repro step that uses the tape is shown
+        self._prog_sig = None
+        self.rebuild_follower()
         self.last_frame: A.ToneFrame | None = None
         self.analysis_block = self.BLOCK
         self.owner = ""                  # who drives the generator ("wizard", "gen", …)
@@ -86,8 +91,21 @@ class AppState(QObject):
     def save_setup(self):
         self.settings.setValue("align/setup", json.dumps(self.setup.to_dict()))
         self.session.setup = self.setup
+        self.rebuild_follower()
         self.configure_demo()
         self.setupChanged.emit()
+
+    def tape_program(self) -> list:
+        return self.setup.cal_tape.program()
+
+    def rebuild_follower(self, force: bool = False):
+        """A new follower when the calibration tape's program changed (results kept otherwise)."""
+        prog = self.tape_program()
+        sig = (self.setup.tracks,) + tuple((p.role, p.freq, p.dur, p.level_db) for p in prog)
+        if not force and sig == self._prog_sig and (self.follower is not None or not prog):
+            return
+        self._prog_sig = sig
+        self.follower = TP.TapeFollower(prog) if prog else None
 
     def _load_cal(self) -> LevelCal:
         c = LevelCal()
@@ -108,7 +126,8 @@ class AppState(QObject):
         self.settings.setValue("audio/levelcal", json.dumps(self.cal.to_dict()))
 
     def docs_dir(self) -> Path:
-        base = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.DocumentsLocation) or str(Path.home())
+        base = os.environ.get("ATC_DOCS_DIR") or \
+            QStandardPaths.writableLocation(QStandardPaths.StandardLocation.DocumentsLocation) or str(Path.home())
         p = Path(base) / APP_NAME
         try:
             (p / "Sessions").mkdir(parents=True, exist_ok=True)
@@ -183,6 +202,7 @@ class AppState(QObject):
             self.tracker.reset()
         eng.sim.configure(s.tracks, s.ips, s.ol_dbu, s.cal_tape.flux, s.op_flux, s.cal_tape.freq_section_db,
                           s.cal_tape.fringing_comp, s.fmt, s.heads)
+        eng.sim.program = self.tape_program() or None        # the demo plays the calibration tape's own program
 
     # ------------------------------------------------------------------ live analysis
     def in_channels(self) -> list[int]:
@@ -265,9 +285,17 @@ class AppState(QObject):
         x = self.track_data(self.block_size())
         if x is None:
             return
-        fr = A.analyze_block(x, self.engine.fs, min(self.setup.ref_track, x.shape[1] - 1), t=self.engine.total / self.engine.fs)
+        ref = min(self.setup.ref_track, x.shape[1] - 1)
+        t = self.engine.total / self.engine.fs
+        fr = A.analyze_block(x, self.engine.fs, ref, t=t)
         self.last_frame = fr
         self.tracker.push(fr)
+        fo = self.follower
+        if fo is not None and self.follow_active:
+            n = fo.block_n(self.engine.fs)
+            xl = x if n <= len(x) else self.track_data(n)
+            if fo.feed(x, self.engine.fs, t, ref, xl):
+                self.tapeSection.emit(fo.cur)
         self.frame.emit(fr)
 
     def block_size(self) -> int:

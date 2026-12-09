@@ -19,6 +19,7 @@ class Machine:
     note_en: str = ""
     note_vi: str = ""
     verified: bool = False           # True only when the values were checked against the manual
+    no_adjust: tuple = ()            # adjustments this machine does not have (keys of ADJUSTMENTS)
 
     @property
     def name(self) -> str:
@@ -29,8 +30,25 @@ class Machine:
         return self.heads != "play"
 
 
-def M(key, brand, model, cat, formats, speeds, eqs, heads="3", io="+4", en="", vi="") -> Machine:
-    return Machine(key, brand, model, cat, list(formats), list(speeds), list(eqs), heads, io, en, vi)
+def M(key, brand, model, cat, formats, speeds, eqs, heads="3", io="+4", en="", vi="", no_adjust=()) -> Machine:
+    return Machine(key, brand, model, cat, list(formats), list(speeds), list(eqs), heads, io, en, vi,
+                   no_adjust=tuple(no_adjust))
+
+
+# Adjustments the wizard can ask for. Most machines have all of them; some do not (e.g. the Studer C37 has no
+# playback bass EQ). The user can switch them in Machine & tapes.
+ADJUSTMENTS = [
+    ("rep_level", ("Repro level", "Repro level")),
+    ("rep_az", ("Repro azimuth", "Repro azimuth")),
+    ("rep_hf", ("Repro HF EQ", "Repro HF EQ")),
+    ("rep_lf", ("Repro LF (bass) EQ", "Repro LF EQ (bass)")),
+    ("bias", ("Bias", "Bias")),
+    ("rec_level", ("Record level", "Record level")),
+    ("rec_az", ("Record azimuth", "Record azimuth")),
+    ("rec_hf", ("Record HF EQ", "Record HF EQ")),
+    ("rec_lf", ("Record LF (bass) EQ", "Record LF EQ (bass)")),
+]
+OPTIONAL_ADJUST = ["rep_lf", "rec_lf", "rec_hf", "rec_az"]     # the ones shown as switches
 
 
 Q2 = ["q_2t_nab", "q_2t_din"]
@@ -97,8 +115,18 @@ MACHINES: list[Machine] = [
          "(100 µs ở 7½ ips)."),
     M("studer_c37", "Studer", "C37 (tube)", "studio", ["q_full", "q_2t_din", "q_2t_nab"], [7.5, 15, 30], PRO_EQ,
       en="Tube studio machine (1960–). Speed pair 7½/15 on most units (15/30 versions exist); CCIR or NAB by the "
-         "installed equalisers.",
-      vi="Máy studio dùng đèn (1960–). Đa số cặp 7½/15 (có bản 15/30); CCIR hoặc NAB theo bộ EQ lắp trong máy."),
+         "installed equalisers. No playback bass EQ: the repro LF response is checked, not adjusted.",
+      vi="Máy studio dùng đèn (1960–). Đa số cặp 7½/15 (có bản 15/30); CCIR hoặc NAB theo bộ EQ lắp trong máy. Không có "
+         "chỉnh bass phát lại: đáp tuyến LF repro chỉ kiểm tra, không chỉnh.", no_adjust=("rep_lf",)),
+    M("otari_bx56", "Otari", "BX-56", "studio", ["q_2t_din"], [3.75, 7.5, 15], ["IEC1", "NAB"],
+      en="MX-55 version for German broadcasters (≈ 1990s): German tape winding (oxide outside, heads below the tape) — "
+         "it needs a calibration tape wound for it. 7½/15 ips (3¾/7½ by an internal switch); CCIR as standard, NAB "
+         "modules exist. No VU meters, balanced XLR. Operating-level switch at the back: auto (320 nWb/m at 7½, 520 at "
+         "15 ips) or 250 / 320 / 520 nWb/m.",
+      vi="Bản MX-55 cho đài phát thanh Đức (≈ thập niên 1990): quấn băng kiểu Đức (mặt từ ra ngoài, đầu từ ở dưới) — "
+         "cần băng hiệu chuẩn quấn kiểu này. 7½/15 ips (3¾/7½ bằng công tắc trong máy); chuẩn CCIR, có module NAB. "
+         "Không có VU, XLR cân bằng. Công tắc operating level phía sau: auto (320 nWb/m ở 7½, 520 ở 15 ips) hoặc "
+         "250 / 320 / 520 nWb/m."),
     M("studer_a62", "Studer", "A62", "studio", ["q_full", "q_2t_din", "q_2t_nab"], [3.75, 7.5, 15], ["IEC1", "NAB"],
       en="Transistorised (1964–72) with plug-in equalisers: CCIR or NAB depends on the cards fitted. Two speeds, "
          "usually 7½/15.",

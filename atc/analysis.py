@@ -59,8 +59,10 @@ def _window(n):
     return w
 
 
-def analyze_block(x: np.ndarray, fs: float, ref: int = 0, t: float = 0.0, fmin: float = 15.0) -> ToneFrame:
-    """x: (n, channels). Finds the dominant tone (strongest summed across channels) and measures every channel."""
+def analyze_block(x: np.ndarray, fs: float, ref: int = 0, t: float = 0.0, fmin: float = 15.0,
+                  fmax: float | None = None) -> ToneFrame:
+    """x: (n, channels). Finds the dominant tone (strongest summed across channels) between fmin and fmax and
+    measures every channel."""
     x = np.asarray(x, float)
     if x.ndim == 1:
         x = x[:, None]
@@ -71,9 +73,10 @@ def analyze_block(x: np.ndarray, fs: float, ref: int = 0, t: float = 0.0, fmin: 
     df = fs / n
     k0 = max(2, int(fmin / df))
     tot = P.sum(axis=1)
-    if k0 >= len(tot) - 3:
+    k1 = len(tot) - 3 if fmax is None else min(len(tot) - 3, int(math.ceil(fmax / df)) + 1)
+    if k0 >= k1:
         return ToneFrame(t, 0.0, [], False)
-    kp = k0 + int(np.argmax(tot[k0:-3]))
+    kp = k0 + int(np.argmax(tot[k0:k1]))
     # parabolic interpolation on log magnitude
     a, b, c = (np.log(tot[kp - 1] + EPS), np.log(tot[kp] + EPS), np.log(tot[kp + 1] + EPS))
     den = a - 2 * b + c
@@ -115,6 +118,32 @@ def analyze_block(x: np.ndarray, fs: float, ref: int = 0, t: float = 0.0, fmin: 
     best_snr = max(ch.snr_db for ch in chans)
     valid = best_snr > 15.0 and max(ch.level_dbfs for ch in chans) > -80
     return ToneFrame(t, float(f0), chans, valid)
+
+
+def measure_at(x: np.ndarray, fs: float, freq: float, ref: int = 0, t: float = 0.0, tol: float = 0.03,
+               min_prom_db: float = 15.0) -> ToneFrame:
+    """Measures the tone expected near `freq` (±tol), ignoring anything stronger elsewhere (hum, a voice
+    announcement, a neighbouring track's tone). valid = a clear spectral peak there: at least `min_prom_db` above the
+    median spectrum within ±½ octave (hum or noise elsewhere does not lower it)."""
+    fr = analyze_block(x, fs, ref, t, fmin=freq * (1 - tol), fmax=freq * (1 + tol))
+    if not fr.ch or fr.freq <= 0:
+        return ToneFrame(t, 0.0, [], False)
+    xx = np.asarray(x, float)
+    if xx.ndim == 1:
+        xx = xx[:, None]
+    n = xx.shape[0]
+    win, _ = _window(n)
+    P = (np.abs(np.fft.rfft((xx - xx.mean(axis=0)) * win[:, None], axis=0)) ** 2).sum(axis=1)
+    df = fs / n
+    kp = int(round(fr.freq / df))
+    lo, hi = max(1, int(fr.freq / 1.41 / df)), min(len(P) - 1, int(fr.freq * 1.41 / df) + 1)
+    mask = np.ones(hi - lo, bool)
+    a, b = max(lo, kp - 6) - lo, min(hi, kp + 7) - lo
+    mask[max(0, a):max(0, b)] = False
+    ref_p = float(np.median(P[lo:hi][mask])) if np.any(mask) else EPS
+    prom = 10 * math.log10((P[min(max(kp, 0), len(P) - 1)] + EPS) / (ref_p + EPS))
+    ok = prom >= min_prom_db and max(c.level_dbfs for c in fr.ch) > -90 and abs(fr.freq / freq - 1) <= tol
+    return ToneFrame(t, fr.freq, fr.ch, bool(ok))
 
 
 # --------------------------------------------------------------------------- tone stability

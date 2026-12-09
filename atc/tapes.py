@@ -37,6 +37,22 @@ class CalTape:
     ref_freq: float = 1000.0
     az_freqs: list[float] = field(default_factory=lambda: [10000.0, 16000.0])
     flutter_freq: float = 3150.0
+    program_text: str = ""           # the tape's tones in order ("1k/30, 500/20, …"); empty = known program or none
+
+    def program(self):
+        """Sections on this tape, in order (tapeprog.Section), or [] when unknown (sweep / unknown maker without a
+        typed list). MRL multifrequency tapes follow MRL Pub. 101 for the tape width."""
+        from . import tapeprog as TP
+        if self.program_text.strip():
+            try:
+                return TP.parse_program(self.program_text, self.freq_section_db)
+            except ValueError:
+                return []
+        if self.kind == "multi" and self.maker == "MRL":
+            return TP.mrl_multifrequency(self.width, self.freq_section_db)
+        if self.kind == "short" and self.maker == "MRL":
+            return TP.short_program(TP.SHORT_PROGRAMS["4"], self.freq_section_db)
+        return []
 
     def describe(self) -> str:
         k = {"multi": L("Multifrequency", "Multifrequency"), "short": L("Ngắn (2–6 tone)", "Short (2–6 tones)"),

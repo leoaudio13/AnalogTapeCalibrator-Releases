@@ -491,4 +491,124 @@ ok(all(k in machines.BY_KEY for k in _new) and len(machines.BY_KEY) == len(machi
 ok(machines.by_key("abe_wg30").heads == "play" and not machines.by_key("abe_wg30").can_record, "ABE WG30/31: playback only")
 ok(all(f in S.FORMAT_BY_KEY for m in machines.MACHINES for f in m.formats), "every machine format exists")
 
+# ---- calibration-tape programs (MRL Pub. 101), part numbers, tape follower (Ralph Zund's feedback)
+from atc import tapeprog as TP  # noqa: E402
+from atc.setup import AlignSetup  # noqa: E402
+
+d = TP.decode_mrl("21J403")
+ok(d is not None and (d.width, d.ips, d.eq, d.flux, d.section_db, d.fringing_comp, d.listed) ==
+   ('¼"', 15.0, "IEC1", "355", 0.0, False, True), "MRL 21J403 = ¼\" 15 ips IEC 355 nWb/m, 0 dB section")
+d = TP.decode_mrl("21t204")
+ok(d is not None and (d.ips, d.eq, d.flux, d.section_db) == (7.5, "NAB", "250", -10.0), "MRL 21T204 decoded")
+d = TP.decode_mrl("31J219")
+ok(d is not None and d.width == '½"' and d.eq == "NAB" and d.fringing_comp, "MRL 31J219 (½\", fringing-compensated)")
+ok(TP.decode_mrl("21J305") is None and TP.decode_mrl("25-262") is None and TP.decode_mrl("21T221") is None,
+   "non-MRL / inconsistent numbers rejected")
+ok(TP.decode_mrl("21J303") is not None and not TP.decode_mrl("21J303").listed, "pattern-built number flagged as unlisted")
+pq = TP.mrl_multifrequency('¼"', 0.0)
+ok([p.freq for p in pq][:4] == [1000, 500, 8000, 16000] and len(pq) == 18 and pq[-1].role == "ref_end"
+   and [p.dur for p in pq if p.role == "resp"] == [10] * 13, "¼\" multifrequency program: 18 sections, 13 × 10 s")
+ph = TP.mrl_multifrequency('½"', -10.0)
+ok(len(ph) == 20 and ph[5].freq == 10000 and ph[5].dur == 50 and ph[0].dur == 57, "½\" program adds 500 Hz + 10 kHz")
+ok("10 kHz" in TP.advice(pq) and "8 kHz" in TP.advice(pq), "short 10 kHz section → HF EQ on 8 / 16 kHz advice")
+pp = TP.parse_program("1k/30, 500/20, 8k/20, 16k/20, 31.5 63 125 250 500 1k 2k 4k 8k 10k 12.5k 16k, 1k/30", -10)
+ok([p.role for p in pp][:4] == ["ref", "az_gain", "az_coarse", "az_fine"] and pp[-1].role == "ref_end"
+   and sum(p.role == "resp" for p in pp) == 12 and pp[4].level_db == -10 and pp[0].level_db == 0, "typed program parsed")
+ok([p.role for p in TP.parse_program("1k/60 10k/60 16k/60 50/60", -10)] == ["ref", "az_coarse", "az_fine", "resp"],
+   "typed short tape (1k, 10k, 16k, 50 Hz)")
+ok(tapes.CalTape(maker="STL", kind="multi").program() == [], "unknown maker without a tone list: no program")
+
+
+def follow_tape(hum=None, speed_pct=0.0, voice=True, rewind_at=None):
+    eng = TapeSimEngine(_cfg2, realtime=False)
+    sm = eng.sim
+    sm.configure(2, 15.0, 4.0, "355", "355", 0.0, False, "q_full", "3")
+    sm.program, sm.voice, sm.hum_db = pq, voice, hum
+    for k in ("rep_level", "rep_hf", "rep_lf"):
+        for i in range(2):
+            sm.pots[k][i] = sm.ok[k][i]
+    sm.pots["rep_az"] = [sm.ok["rep_az"][0]]
+    sm.pots["speed"] = [sm.ok["speed"][0] + speed_pct / 0.01]
+    sm.hold, sm.tape, sm.playing, sm.t = None, "mrl", True, 0.0
+    eng.run_frames(20000)
+    fo = TP.TapeFollower(pq)
+    col = A.ResponseCollector(48)
+    t, seq, dur = 0.0, [], sm.mrl_duration()
+    while t < dur - 0.3:
+        eng.run_frames(2400)
+        t += 0.05
+        if rewind_at is not None and abs(t - rewind_at) < 0.026:
+            sm.t = sm.section_start(3)                        # rewind to the 16 kHz azimuth tone
+        col.add(A.analyze_block(eng.read_latest(8192).astype(float), FS, t=t), 25)
+        if fo.feed(eng.read_latest(8192).astype(float), FS, t, 0, eng.read_latest(fo.block_n(FS)).astype(float)):
+            seq.append(fo.cur)
+    return fo, col, seq
+
+
+_cfg2 = AudioConfig()
+_cfg2.n_in = _cfg2.n_out = 2
+fo, col, seq = follow_tape()
+resp = fo.response()
+ok(len(resp) == 13 and seq == list(range(18)), f"follower: all 13 tones, sections in tape order ({len(resp)}, {seq[:6]}…)")
+lv = np.array([r[1][0] for r in resp])
+ok(np.max(np.abs(lv - lv[5])) < 0.05, f"aligned machine: flat response ({np.max(np.abs(lv - lv[5])):.3f} dB)")
+fo, col, seq = follow_tape(hum=-38.0, speed_pct=1.5)
+resp = fo.response()
+ok(len(resp) == 13 and abs(fo.speed - 1.015) < 0.001, f"C37-like (voice, hum, +1.5 % speed): 13/13, speed {fo.speed:.4f}")
+lv = np.array([r[1][0] for r in resp])
+ok(np.max(np.abs(lv - lv[5])) < 0.05, "… response still flat (no hum, no split points)")
+old = [p_.freq for p_ in col.points()]
+ok(len(old) > 13, f"old per-frame capture splits tones under a speed error ({len(old)} points)")
+fo, _c, seq = follow_tape(rewind_at=40.0)
+ok(3 in seq[seq.index(3) + 1:] if 3 in seq else False, "rewind to the azimuth section recognised")
+_x = np.c_[np.sin(2 * np.pi * 32 * np.arange(32768) / FS) * 0.01, np.zeros(32768)]
+_x[:, 0] += 0.05 * np.sin(2 * np.pi * 50 * np.arange(32768) / FS)
+_m = A.measure_at(_x, FS, 32.0, tol=0.05)
+ok(_m.valid and abs(_m.ch[0].level_dbfs + 40) < 0.1, "32 Hz measured under 14 dB stronger 50 Hz hum")
+
+# ---- machine adjustments, new machines
+ok(machines.by_key("studer_c37").no_adjust == ("rep_lf",), "Studer C37: no playback bass EQ")
+_s = AlignSetup(machine_key="studer_c37", no_adjust=["rep_lf"])
+ok(not _s.has("rep_lf") and _s.has("rep_hf"), "setup knows the missing adjustment")
+_s2 = AlignSetup.from_dict(_s.to_dict())
+ok(_s2.no_adjust == ["rep_lf"] and _s2.follow_tape, "adjustments + follow-the-tape persisted")
+bx = machines.by_key("otari_bx56")
+ok(bx.name == "Otari BX-56" and bx.formats == ["q_2t_din"] and 15 in bx.speeds and "German" in bx.note_en,
+   "Otari BX-56 added (German winding note)")
+_ct = tapes.CalTape(maker="MRL", kind="multi", program_text="1k/30, 10k/60")
+_ct2 = AlignSetup.from_dict(AlignSetup(cal_tape=_ct).to_dict()).cal_tape
+ok(_ct2.program_text == "1k/30, 10k/60" and len(_ct2.program()) == 2, "typed tone list persisted")
+
+# ---- adjustment maps (photo + markers), export / import
+import tempfile  # noqa: E402,F811
+import zipfile  # noqa: E402
+from atc import adjmap as AM  # noqa: E402
+
+_tmp = Path(tempfile.mkdtemp(prefix="atc-maps-"))
+_img = _tmp / "pic.png"
+_img.write_bytes(b"\x89PNG\r\n\x1a\n" + b"0" * 64)
+st_ = AM.Store(_tmp / "maps")
+m_ = AM.AdjMap("studer_c37", "Studer C37")
+m_.set_marker("rep_hf", 0.2, 0.3, 0, "HF L")
+m_.set_marker("rep_hf", 0.25, 0.3, 1, "HF R")
+m_.set_marker("rep_level", 1.4, -0.2)
+st_.save(m_, _img)
+l_ = st_.load("studer_c37")
+ok(l_ is not None and l_.image == "photo.png" and len(l_.markers) == 3 and l_.markers[2].x == 1.0 and l_.markers[2].y == 0.0,
+   "map saved and loaded (positions clamped)")
+ok([m.label for m in l_.for_keys(["rep_hf"], 1)] == ["HF R"] and len(l_.for_keys(["rep_hf"])) == 2, "markers per track")
+st_.export(l_, _tmp / "c37.atcmap")
+st2 = AM.Store(_tmp / "maps2")
+imp = st2.import_file(_tmp / "c37.atcmap")
+ok(imp.machine_key == "studer_c37" and st2.load("studer_c37") is not None and len(imp.markers) == 3, "map export / import")
+with zipfile.ZipFile(_tmp / "bad.atcmap", "w") as z:
+    z.writestr("map.json", '{"machine_key": "x", "image": "../../evil.sh"}')
+    z.writestr("evil.sh", "x")
+try:
+    st2.import_file(_tmp / "bad.atcmap")
+    ok(False, "bad map refused")
+except ValueError:
+    ok(not (_tmp / "evil.sh").exists(), "map with a non-image / path refused")
+ok(AM.STEP_ADJ["rep_resp"] == ["rep_hf", "rep_lf"], "steps name their adjustments")
+
 print(f"OK — {N} checks passed")

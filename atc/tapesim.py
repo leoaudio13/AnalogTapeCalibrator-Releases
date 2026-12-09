@@ -60,6 +60,12 @@ class TapeSim:
         self.playing = True
         self.noise_db = -66.0
         self.hold: int | None = None                         # loop one MRL section (index in _mrl_plan), None = whole tape
+        self.program = None                                  # tapeprog sections of the calibration tape (None = legacy plan)
+        self.prog_scale = 0.25                               # demo: tones play at ¼ of their real length
+        self.min_tone = 1.5                                  # … but at least this long (s)
+        self.gap = 1.2                                       # gap between sections (voice announcement), program tapes
+        self.voice = True                                    # voice-like announcements in the gaps (program tapes)
+        self.hum_db: float | None = None                     # mains hum (50 + 150 Hz) re OL, None = none
         self.ok: dict[str, list[float]] = {}
         self.pots: dict[str, list[float]] = {}
         self._make_pots()
@@ -167,13 +173,39 @@ class TapeSim:
 
     # ------------------------------------------------------------------ MRL / flutter tape (analytic)
     def _mrl_plan(self):
+        if self.program:
+            return [(float(p.freq), float(p.level_db), max(self.min_tone, p.dur * self.prog_scale)) for p in self.program]
         plan = [(1000.0, 0.0, 12.0), (10000.0, 0.0, 10.0), (16000.0, 0.0, 6.0)]
         for f in MRL_FREQ_SECTION:
             plan.append((float(f), self.section_db, 3.0))
         return plan
 
+    def gap_s(self) -> float:
+        return self.gap if self.program else 0.4
+
     def mrl_duration(self) -> float:
-        return sum(p[2] + 0.4 for p in self._mrl_plan())
+        return sum(p[2] + self.gap_s() for p in self._mrl_plan())
+
+    def section_start(self, i: int) -> float:
+        """Tape time where section i of the plan starts."""
+        return sum(p[2] + self.gap_s() for p in self._mrl_plan()[:i])
+
+    def hold_for(self, freq: float, roles: tuple = ()) -> int | None:
+        """Index of the plan section that plays `freq` (first match; with `roles`, the first section with one of
+        those roles when the tape has a program)."""
+        plan = self._mrl_plan()
+        for i, p in enumerate(plan):
+            if abs(p[0] - freq) < 1e-6 and (not roles or not self.program or self.program[i].role in roles):
+                return i
+        return None
+
+    def _voice(self, tt: np.ndarray, gap_i: int) -> np.ndarray:
+        """A spoken-announcement stand-in: a gliding harmonic buzz with syllable-rate amplitude."""
+        f0 = 120.0 + (gap_i * 37) % 90
+        ph = 2 * np.pi * f0 * (tt + 0.04 * np.sin(2 * np.pi * 3.1 * tt) / (2 * np.pi * 3.1) * 6)
+        v = sum((0.6 / h) * np.sin(h * ph) for h in range(1, 7))
+        env = np.clip(np.sin(2 * np.pi * 3.7 * tt), 0, None) ** 0.5
+        return v * env * 10 ** ((self.mrl_db - 8) / 20)
 
     def speed_factor(self) -> float:
         return 1.0 + self.err("speed") / 100.0
@@ -205,9 +237,14 @@ class TapeSim:
                 tt = np.mod(t, dur)
                 segs = []
                 s0 = 0.0
-                for f, lv, d in plan:
+                gap = self.gap_s()
+                for gi, (f, lv, d) in enumerate(plan):
                     segs.append((s0, s0 + d, f, lv))
-                    s0 += d + 0.4
+                    if self.program and self.voice:
+                        m = (tt >= s0 + d + 0.15) & (tt < s0 + d + gap - 0.15)
+                        if np.any(m):
+                            out[m, :] += self._voice(tt[m] - (s0 + d), gi)[:, None]
+                    s0 += d + gap
         for s0, s1, f, lv in segs:
             m = (tt >= s0) & (tt < s1)
             if not np.any(m):
@@ -304,6 +341,10 @@ class TapeSim:
             buf[idx_r] = 0
             self._dpos = (self._dpos + n) % L
             y = self.play_flux(fl) if (self.recording or self.playing) else np.zeros((n, self.tracks))
+        if self.hum_db is not None:
+            th = self.t + np.arange(n) / self.fs
+            h = 10 ** (self.hum_db / 20) * (np.sin(2 * np.pi * 50 * th) + 0.5 * np.sin(2 * np.pi * 150 * th + 0.3))
+            y = y + h[:, None]
         self.t += n / self.fs
         y = y + noise * (1.0 if self.tape != "blank" or self.recording or self.playing else 0.1)
         return y * 10 ** ((self.ol_dbu - SIM_IFACE_DBU) / 20)
