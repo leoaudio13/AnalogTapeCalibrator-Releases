@@ -17,8 +17,9 @@
 - **MRL order link:** the Speed & flutter step names the matching MRL flutter & speed tape (catalog number for the
   machine's width and speed) with links to order it from MRL or find a dealer.
 - **Fix — response stopped near 10 kHz:** on a real machine, flutter spreads a high tone into sidebands (±16 Hz at
-  16 kHz for 0.1 %), so the 10–20 kHz tones looked too "noisy" and were not taken. A tone is now measured over a
-  band that grows with its frequency: the high tones are read, and at their full level.
+  16 kHz for 0.1 %), so on a worn machine the 10–20 kHz tones looked too "noisy" and were not taken. A tone is now
+  measured over a band that grows with its frequency (±1 %): every tone to 20 kHz is read, at its full level, even
+  with 0.5 % flutter.
 - **Fix — repro response:** without a catalog number, a tone read while the tape runs slightly off speed could
   show as two points (a step in the curve, e.g. at 4 kHz). Each tone is now one point, taken from the steady part
   of the tone; slow sweeps keep their full resolution.

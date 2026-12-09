@@ -59,7 +59,7 @@ def _window(n):
     return w
 
 
-TONE_BAND = 0.005          # ± fraction of the tone frequency counted as the tone (flutter sidebands)
+TONE_BAND = 0.01           # ± fraction of the tone frequency counted as the tone (flutter sidebands)
 
 
 def analyze_block(x: np.ndarray, fs: float, ref: int = 0, t: float = 0.0, fmin: float = 15.0,

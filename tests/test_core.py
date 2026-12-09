@@ -784,4 +784,30 @@ for _f in (12500.0, 16000.0, 20000.0):
        f"{_f / 1000:g} kHz with 0.15 % flutter: read as a tone (SNR {_fr.ch[0].snr_db:.0f} dB, level "
        f"{_fr.ch[0].level_dbfs - 20 * np.log10(0.3):+.2f} dB)")
 
+
+# ---- 0.7.0: a worn machine (0.3 % peak flutter incl. 60–180 Hz components) — every HF tone of the tape is read
+# (0.6.0 stopped near 10 kHz: the tester's report)
+_rng = np.random.default_rng(3)
+_fs = 48000
+_parts = []
+for _f in (1000.0, 8000.0, 10000.0, 12500.0, 16000.0, 20000.0):
+    _t = np.arange(int(_fs * 2.5)) / _fs
+    _dev = sum(_a * np.sin(2 * np.pi * _fm * _t + _rng.random() * 6)
+               for _fm, _a in ((0.6, .4), (3.5, 1), (8, .6), (22, .3), (48, .25), (63, .3), (120, .25), (180, .2)))
+    _dev = _dev / np.max(np.abs(_dev)) * 0.003
+    _parts += [0.2 * np.sin(2 * np.pi * _f * 1.007 * np.cumsum(1 + _dev) / _fs), np.zeros(int(_fs * 0.3))]
+_sig = np.concatenate(_parts) + 10 ** (-65 / 20) * _rng.standard_normal(sum(len(q) for q in _parts))
+_col, _prev = A.ResponseCollector(48), None
+for _i in range(8192, len(_sig), 2400):
+    _fr = A.analyze_block(_sig[_i - 8192:_i, None], _fs)
+    if _fr.valid and _prev is not None and abs(_fr.freq / _prev.freq - 1) < 0.01 and \
+            abs(_fr.ch[0].level_dbfs - _prev.ch[0].level_dbfs) < 2.0:
+        _col.add(_fr, 25)
+    _prev = _fr if _fr.valid else None
+_pts = _col.points()
+_ref = next(q.level_dbfs[0] for q in _pts if abs(q.freq - 1007) < 20)
+_hf = {round(q.freq / 1.007, -2): round(q.level_dbfs[0] - _ref, 2) for q in _pts if q.freq > 7000}
+ok(sorted(_hf) == [8000.0, 10000.0, 12500.0, 16000.0, 20000.0] and all(abs(v) < 0.2 for v in _hf.values()),
+   f"worn machine (0.3 % flutter): all HF tones read, at the right level ({_hf})")
+
 print(f"OK — {N} checks passed")
