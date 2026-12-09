@@ -2,7 +2,8 @@
 
 ## 0.5.0 (2026-12-09)
 Thank you to **Ralph Zund** (audio engineer and studio owner, Switzerland) for testing on his Studer machines and
-for the suggestions and feedback that shaped this release.
+for the suggestions and feedback that shaped this release. Thanks also to **Roel Van Noord** for recommending the
+Otari BX-56.
 
 - **Calibration tape by MRL part number:** type an MRL 6-character number (e.g. 21J403) and the app fills in the tape
   width, speed, EQ, reference fluxivity, frequency-section level and fringing compensation, sets the machine to the
@@ -24,7 +25,7 @@ for the suggestions and feedback that shaped this release.
 - **Where to adjust:** add a photo of a machine's alignment controls and click each control once; every step then
   highlights the control to turn (click the photo for a large view). A map can be exported and imported as one
   `.atcmap` file to share with others. No pictures ship with the app.
-- **New machine:** Otari BX-56.
+- **New machine:** Otari BX-56 (recommended by Roel Van Noord).
 - Repro level warns when the frequency section's 1 kHz (at a different level) is playing instead of the reference
   tone.
 
