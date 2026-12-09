@@ -6,7 +6,7 @@ import math
 
 import numpy as np
 from PySide6.QtCore import QObject, QPointF, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QFont, QPainter, QPen, QPolygonF
+from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QSizePolicy, QSplitter, QVBoxLayout, QWidget
 
 from ..i18n import L
@@ -23,7 +23,10 @@ def track_color(i: int) -> str:
 
 
 def sgn(v: float, dec: int = 2) -> str:
-    return f"{v:+.{dec}f}".replace("-", "−")
+    t = f"{v:+.{dec}f}"
+    if float(t) == 0:                      # −0.00 → +0.00 (a value that rounds to zero has no sign)
+        t = "+" + t[1:]
+    return t.replace("-", "−")
 
 
 # --------------------------------------------------------------------------- delta meters
@@ -74,6 +77,13 @@ class DeltaMeters(QWidget):
         small.setPixelSize(11)
         lw = 70 if not compact else 40
         vw = 170 if not compact else 150
+        if not compact and self.values:                       # value column fits its longest text (any language)
+            try:
+                fm = QFontMetrics(small)
+                need = max(fm.horizontalAdvance(v) for v in self.values if v) + 14 if any(self.values) else 0
+                vw = int(max(vw, min(need, r.width() * 0.4)))
+            except (TypeError, ValueError):
+                pass
         for i, nm in enumerate(self.names):
             y0 = r.top() + 4 + i * rh
             col = QColor(track_color(i))
@@ -214,7 +224,7 @@ class PhasePane(QWidget):
         v.setContentsMargins(0, 0, 0, 0)
         v.setSpacing(4)
         h = QHBoxLayout()
-        self.title = QLabel("<b>Phase</b>")
+        self.title = QLabel("<b>" + L("Pha", "Phase") + "</b>")
         h.addWidget(self.title)
         h.addStretch(1)
         from PySide6.QtWidgets import QButtonGroup, QComboBox, QPushButton
@@ -261,7 +271,7 @@ class PhasePane(QWidget):
         self.b_resp.setChecked(resp)
         self.b_xy.setChecked(not resp)
         self.pair.setVisible(not resp and self.pair.count() > 1)
-        self.title.setText("<b>Phase</b> " + (L("theo tần số (so với track tham chiếu)", "vs frequency (re the reference track)")
+        self.title.setText("<b>" + L("Pha", "Phase") + "</b> " + (L("theo tần số (so với track tham chiếu)", "vs frequency (re the reference track)")
                                               if resp else L("XY — đường chéo mảnh = cùng phase", "XY — thin diagonal = in phase")))
         if save and self.settings is not None:
             self.settings.setValue("ui/phase_mode", "resp" if resp else "xy")
@@ -340,9 +350,9 @@ class MeasureView(QWidget):
 
     def set_track(self, i: int, name: str, f, db, ph=None, points: bool = False):
         col = track_color(i)
-        self.resp.set_trace(f"t{i}", f, db, col, 1.8, name=name)
+        self.resp.set_trace(f"t{i}", f, db, col, 1.8, name=name, dots=points)
         if ph is not None and i > 0:
-            self.phase.set_trace(f"t{i}", f, ph, col, 1.6, name=f"{name}", wrap=True)
+            self.phase.set_trace(f"t{i}", f, ph, col, 1.6, name=f"{name}", wrap=True, dots=points)
         elif ph is not None and i == 0:
             self.phase.set_trace("t0", f, np.zeros(len(f)), col, 1.0, dash=True, name=f"{name} (ref)")
 

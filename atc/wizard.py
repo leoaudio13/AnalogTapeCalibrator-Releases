@@ -9,6 +9,7 @@ import numpy as np
 from . import analysis as A, standards as S
 from .i18n import L
 from .setup import AlignSetup, LevelCal
+from .numfmt import nz
 
 # --------------------------------------------------------------------------- steps
 REPRO = ["rep_level", "rep_az", "rep_hf", "rep_resp", "flutter"]
@@ -22,16 +23,16 @@ def step_title(key: str) -> str:
         "interface": L("Interface & kênh", "Interface & channels"),
         "levelcal": L("Hiệu chuẩn mức (dBu)", "Level calibration (dBu)"),
         "prepare": L("Chuẩn bị", "Preparation"),
-        "rep_level": "Repro level",
-        "rep_az": "Repro azimuth",
-        "rep_hf": "Repro HF EQ",
+        "rep_level": L("Repro level", "Repro level"),
+        "rep_az": L("Repro azimuth", "Repro azimuth"),
+        "rep_hf": L("Repro HF EQ", "Repro HF EQ"),
         "rep_resp": L("Đáp tuyến repro", "Repro response"),
         "flutter": L("Tốc độ & flutter", "Speed & flutter"),
         "blank": L("Lắp băng trắng", "Load blank tape"),
-        "bias": "Bias",
-        "rec_level": "Record level",
-        "rec_az": "Record azimuth",
-        "rec_hf": "Record HF EQ",
+        "bias": L("Bias", "Bias"),
+        "rec_level": L("Record level", "Record level"),
+        "rec_az": L("Record azimuth", "Record azimuth"),
+        "rec_hf": L("Record HF EQ", "Record HF EQ"),
         "rec_resp": L("Đáp tuyến record", "Record response"),
         "perf": L("Thông số (MOL, S/N)", "Performance (MOL, S/N)"),
         "report": L("Báo cáo", "Report"),
@@ -186,8 +187,8 @@ def full_program(s: AlignSetup) -> list[ProgItem]:
     hf = S.hf_test_level_db(s.ips)
     items = [ProgItem("ident", IDENT, -10.0, 2.0, "ident"),
              ProgItem("level", 1000.0, 0.0, 6.0, "1 kHz @ OL"),
-             ProgItem("hf_ref", 1000.0, hf, 4.0, f"1 kHz @ {hf:+.0f} dB"),
-             ProgItem("hf", 10000.0, hf, 5.0, f"10 kHz @ {hf:+.0f} dB")]
+             ProgItem("hf_ref", 1000.0, hf, 4.0, f"1 kHz @ {nz(hf, 0):+.0f} dB"),
+             ProgItem("hf", 10000.0, hf, 5.0, f"10 kHz @ {nz(hf, 0):+.0f} dB")]
     for f in S.response_freqs(s.ips):
         items.append(ProgItem("resp", f, hf, 2.5, f"{f:g} Hz"))
     for lv in range(-4, 16, 2):

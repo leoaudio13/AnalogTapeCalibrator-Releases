@@ -17,6 +17,7 @@ from .plots import LevelMeter
 from .state import AppState
 from .widgets import PhasePane, sgn, track_color
 from .wizard_panels import FlutterPanel, ResponsePanel
+from ..numfmt import nz
 
 
 
@@ -121,7 +122,7 @@ class MetersPage(QWidget):
         self.head = LiveText("", lines=1, boxed=True)
         left.addWidget(self.head)
         self.table = QTableWidget(0, 7)
-        self.table.setHorizontalHeaderLabels(["Track", "dBu", "VU (re OL)", "dBFS", "THD %", "H3 %", "Phase °"])
+        self.table.setHorizontalHeaderLabels([L("Track", "Track"), "dBu", "VU (re OL)", "dBFS", "THD %", "H3 %", L("Pha °", "Phase °")])
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
         self.table.verticalHeader().setVisible(False)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
@@ -157,12 +158,15 @@ class MetersPage(QWidget):
                 self.meters_box.addWidget(m)
             self.phase.set_tracks(names[:n])
         self.head.setText((f"<b style='font-size:18px'>{fr.freq:,.1f} Hz</b>" if fr.valid else L("Không có tone rõ ràng",
-                          "No clear tone")) + f" · 0 VU = {s.ol_dbu:+.1f} dBu = {s.op_flux} nWb/m")
+                          "No clear tone")) + f" · 0 VU = {nz(s.ol_dbu, 1):+.1f} dBu = {s.op_flux} nWb/m")
         for i in range(n):
             c = fr.ch[i]
             dbu = self.state.dbu(i, c.level_dbfs if fr.valid else c.rms_dbfs)
-            vals = [names[i], f"{dbu:+.2f}", sgn(dbu - s.ol_dbu, 2), f"{c.level_dbfs:.2f}", f"{c.thd_pct:.2f}",
-                    f"{c.h3_pct:.2f}", "ref" if i == s.ref_track else sgn(c.phase_deg, 1)]
+            tone = fr.valid                      # THD, H3 and phase only mean something on a clear tone
+            vals = [names[i], f"{nz(dbu, 2):+.2f}", sgn(dbu - s.ol_dbu, 2),
+                    f"{c.level_dbfs:.2f}" if tone else f"{c.rms_dbfs:.2f}",
+                    f"{c.thd_pct:.2f}" if tone else "—", f"{c.h3_pct:.2f}" if tone else "—",
+                    "ref" if i == s.ref_track else (sgn(c.phase_deg, 1) if tone else "—")]
             for k, t in enumerate(vals):
                 it = self.table.item(i, k)
                 if it is None:
@@ -214,7 +218,7 @@ class GeneratorPage(QWidget):
         self.level = dbl_spin(0.0, -40.0, 15.0, " dB re OL", 1, 1.0)
         cv.addWidget(row(L("Mức", "Level"), self.level))
         self.tracks = combo([(L("Mọi track", "All tracks"), "all"), (L("Chỉ track tham chiếu", "Reference track only"), "ref")])
-        cv.addWidget(row("Tracks", self.tracks))
+        cv.addWidget(row(L("Số track", "Tracks"), self.tracks))
         self.out = hint("")
         cv.addWidget(self.out)
         h = QHBoxLayout()
@@ -224,6 +228,8 @@ class GeneratorPage(QWidget):
         self.b_stop.setObjectName("Stop")
         h.addWidget(self.b_play)
         h.addWidget(self.b_stop)
+        self.status = QLabel("")
+        h.addWidget(self.status)
         h.addStretch(1)
         cv.addLayout(h)
         v.addWidget(c)
@@ -239,6 +245,18 @@ class GeneratorPage(QWidget):
         self.freq.currentIndexChanged.connect(self._live)
         self.level.valueChanged.connect(self._live)
         self._text()
+        self._st_timer = QTimer(self)
+        self._st_timer.setInterval(400)
+        self._st_timer.timeout.connect(self._status)
+        self._st_timer.start()
+
+    def _status(self):
+        """Show whether the generator is sending (Play / Stop look the same otherwise)."""
+        if not self.isVisible():
+            return
+        on = self.state.owner == "gen" and self.state.engine is not None and self.state.engine.source is not None
+        self.status.setText(f"<span style='color:#3DDC84'>● {L('Đang phát', 'Playing')}</span>" if on else
+                            f"<span style='color:{theme.MUTED}'>○ {L('Đã dừng', 'Stopped')}</span>")
 
     def _tracks(self):
         return None if self.tracks.currentData() == "all" else [self.state.setup.ref_track]
@@ -247,7 +265,7 @@ class GeneratorPage(QWidget):
         s = self.state.setup
         dbu = s.ol_dbu + self.level.value()
         lv = [v + self.level.value() for v in self.state.out_dbfs_at_ol(self._tracks())]
-        self.out.setText(f"→ <b>{dbu:+.1f} dBu</b> " + L("vào máy", "into the machine") +
+        self.out.setText(f"→ <b>{nz(dbu, 1):+.1f} dBu</b> " + L("vào máy", "into the machine") +
                          (f" · {min(lv):.1f} dBFS" if lv else ""))
 
     def _play(self):
@@ -298,11 +316,14 @@ class LibraryPage(QWidget):
             "<b>Chọn băng hiệu chuẩn</b>: bề rộng (¼\" ½\" 1\" 2\") · tốc độ · EQ (NAB / IEC1=CCIR cho 7½–15 ips, AES cho 30 ips) · "
             "fluxivity (200, 250, G320, 355; 500 theo đặt hàng) · loại (multifrequency ~13 tone, ngắn 2–6 tone, flutter "
             "3150 Hz). G320 = 320 nWb/m theo đo lường Đức cũ ≈ 290 nWb/m ANSI. ½\" trở lên thường có bù fringing. "
-            "Tờ hướng dẫn kèm băng là chuẩn cuối cùng (mức phần đáp tuyến, thứ tự tone).",
+            "Tờ hướng dẫn kèm băng là chuẩn cuối cùng (mức phần đáp tuyến, thứ tự tone). Mã MRL 6 ký tự bất kỳ (vd. 21J403) "
+            "gõ vào ô Mã catalog ở Máy & băng: app tự điền băng và biết thứ tự các tone.",
             "<b>Choosing a calibration tape</b>: width (¼\" ½\" 1\" 2\") · speed · EQ (NAB / IEC1=CCIR for 7½–15 ips, AES for 30 ips) · "
             "fluxivity (200, 250, G320, 355; 500 on request) · type (multifrequency ~13 tones, short 2–6 tones, flutter "
             "3150 Hz). G320 = 320 nWb/m by the old German measurement ≈ 290 nWb/m ANSI. ½\" and wider are usually "
-            "fringing-compensated. The sheet that comes with the tape is authoritative (section levels, tone order).")))
+            "fringing-compensated. The sheet that comes with the tape is authoritative (section levels, tone order). Type "
+            "any MRL 6-character number (e.g. 21J403) under Catalog no. in Machine & tapes: the app fills in the tape and "
+            "knows the order of its tones.")))
         t2 = QTableWidget(len(tapes.EXAMPLES), 7)
         t2.setHorizontalHeaderLabels([L("Mã", "Catalog"), L("Bề rộng", "Width"), "ips", "EQ", "nWb/m", L("Loại", "Type"),
                                       "Fringing"])
@@ -313,12 +334,12 @@ class LibraryPage(QWidget):
         t2.verticalHeader().setVisible(False)
         wv.addWidget(t2)
         t3 = QTableWidget(len(S.FLUXIVITIES), 3)
-        t3.setHorizontalHeaderLabels(["Fluxivity", L("dB so với 185", "dB re 185"), L("Dùng cho", "Typical use")])
+        t3.setHorizontalHeaderLabels([L("Fluxivity", "Fluxivity"), L("dB so với 185", "dB re 185"), L("Dùng cho", "Typical use")])
         uses = {"185": "NAB / Ampex 1960s", "200": "DIN / IEC", "250": L("+3, phổ biến", "+3, common"),
                 "G320": "DIN (≈ 290 ANSI)", "355": L("+6, băng hiện đại (SM900 / ATR)", "+6, modern tape (SM900 / ATR)"),
                 "500": "+9"}
         for i, f in enumerate(S.FLUXIVITIES):
-            for k, val in enumerate((f + " nWb/m", f"{S.flux_db(f):+.1f}", uses.get(f, ""))):
+            for k, val in enumerate((f + " nWb/m", f"{nz(S.flux_db(f), 1):+.1f}", uses.get(f, ""))):
                 t3.setItem(i, k, QTableWidgetItem(val))
         t3.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
         t3.verticalHeader().setVisible(False)
@@ -352,7 +373,7 @@ class AudioPage(QWidget):
         left, lv = card()
         lv.addWidget(section(L("Driver & thiết bị", "Driver & device")))
         self.api = QComboBox()
-        lv.addWidget(row("Driver (host API)", self.api, L("macOS: Core Audio. Windows: ASIO (interface pro), WASAPI, MME. Linux: JACK / PipeWire, ALSA.",
+        lv.addWidget(row(L("Driver (host API)", "Driver (host API)"), self.api, L("macOS: Core Audio. Windows: ASIO (interface pro), WASAPI, MME. Linux: JACK / PipeWire, ALSA.",
                                                          "macOS: Core Audio. Windows: ASIO (pro interfaces), WASAPI, MME. Linux: JACK / PipeWire, ALSA.")))
         self.in_dev = QComboBox()
         self.out_dev = QComboBox()
@@ -360,8 +381,8 @@ class AudioPage(QWidget):
         lv.addWidget(row(L("Ngõ ra", "Output"), self.out_dev))
         self.rate = combo([(f"{r / 1000:g} kHz", r) for r in RATES], state.cfg.fs)
         self.buf = combo(BUFFERS, state.cfg.blocksize)
-        lv.addWidget(row("Sample rate", self.rate))
-        lv.addWidget(row("Buffer", self.buf))
+        lv.addWidget(row(L("Tần số lấy mẫu", "Sample rate"), self.rate))
+        lv.addWidget(row(L("Bộ đệm (buffer)", "Buffer"), self.buf))
         self.n_in = int_spin(state.cfg.n_in, 1, 64)
         self.n_out = int_spin(state.cfg.n_out, 1, 64)
         lv.addWidget(row(L("Số kênh vào mở", "Inputs to open"), self.n_in))
@@ -412,7 +433,7 @@ class AudioPage(QWidget):
         self._loading = True
         self.api.clear()
         for a in audio.host_apis():
-            self.api.addItem(a, a)
+            self.api.addItem(audio.shown(a), a)
         i = self.api.findData(self.state.cfg.api)
         self.api.setCurrentIndex(i if i >= 0 else 0)
         self._loading = False
@@ -427,9 +448,9 @@ class AudioPage(QWidget):
         self.out_dev.clear()
         for d in devs:
             if d.max_in > 0:
-                self.in_dev.addItem(f"{d.name}  ({d.max_in} in)", d)
+                self.in_dev.addItem(f"{audio.shown(d.name)}  ({d.max_in} in)", d)
             if d.max_out > 0:
-                self.out_dev.addItem(f"{d.name}  ({d.max_out} out)", d)
+                self.out_dev.addItem(f"{audio.shown(d.name)}  ({d.max_out} out)", d)
         cfg = self.state.cfg
         for cb, name in ((self.in_dev, cfg.in_name), (self.out_dev, cfg.out_name)):
             for k in range(cb.count()):
@@ -457,7 +478,7 @@ class AudioPage(QWidget):
         if eng is None:
             self.status.setText(L("Chưa mở thiết bị.", "No device open."))
         else:
-            self.status.setText(f"<b>{cfg.api}</b><br>{cfg.in_name} → {cfg.out_name}<br>{int(eng.fs)} Hz · "
+            self.status.setText(f"<b>{audio.shown(cfg.api)}</b><br>{audio.shown(cfg.in_name)} → {audio.shown(cfg.out_name)}<br>{int(eng.fs)} Hz · "
                                 f"{eng.n_in} in / {eng.n_out} out · {L('độ trễ', 'latency')} {eng.latency_s() * 1000:.0f} ms")
 
     def _meters(self):

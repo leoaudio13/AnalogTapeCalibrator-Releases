@@ -10,6 +10,7 @@ from pathlib import Path
 from . import APP_NAME, COMPANY, SLOGAN, VERSION, standards as S
 from .i18n import L
 from .setup import AlignSetup, LevelCal
+from .numfmt import nz
 
 
 @dataclass
@@ -78,7 +79,7 @@ class Session:
 def _fmt(v, dec=2):
     if v is None:
         return "—"
-    return f"{v:+.{dec}f}".replace("-", "−")
+    return f"{nz(v, dec):+.{dec}f}".replace("-", "−")
 
 
 def report_html(sess: Session, svg_curves: dict[str, str] | None = None) -> str:
@@ -111,7 +112,7 @@ def report_html(sess: Session, svg_curves: dict[str, str] | None = None) -> str:
     else:
         levelref = L("dBu đã hiệu chuẩn", "Calibrated dBu") + pad
     if c.match_ref >= 0:
-        match = c.match_date + " · " + ", ".join(f"In {int(k) + 1}: {float(v):+.2f} dB / {c._get(c.match_us, int(k)):+.1f} µs"
+        match = c.match_date + " · " + ", ".join(f"In {int(k) + 1}: {nz(float(v), 2):+.2f} dB / {nz(c._get(c.match_us, int(k)), 1):+.1f} µs"
                                                  for k, v in c.match_db.items())
     else:
         match = L("không", "none")
@@ -135,7 +136,7 @@ th{{background:#f4f4f6}} .ok{{color:#1a8f3c;font-weight:700}} .bad{{color:#c6282
 <tr><td><b>{L('Máy', 'Machine')}</b></td><td>{e(s.machine_name or s.machine.name)} {e(s.serial)}</td>
 <td><b>{L('Định dạng', 'Format')}</b></td><td>{e(S.FORMAT_BY_KEY.get(s.fmt, S.FORMATS[2])[1])}</td></tr>
 <tr><td><b>{L('Tốc độ / EQ', 'Speed / EQ')}</b></td><td>{e(S.speed_label(s.ips))} · {e(S.eq_label(s.eq, s.ips))}</td>
-<td><b>Operating level</b></td><td>{e(s.op_flux)} nWb/m = 0 VU = {s.ol_dbu:+.1f} dBu</td></tr>
+<td><b>Operating level</b></td><td>{e(s.op_flux)} nWb/m = 0 VU = {nz(s.ol_dbu, 1):+.1f} dBu</td></tr>
 <tr><td><b>{L('Băng hiệu chuẩn', 'Calibration tape')}</b></td><td colspan="3">{e(ct.describe())}</td></tr>
 <tr><td><b>{L('Băng trắng', 'Blank tape')}</b></td><td>{e(s.blank_key)} · overbias {s.overbias:.1f} dB @ 10 kHz</td>
 <td><b>{L('Người đo / ngày', 'Operator / date')}</b></td><td>{e(s.operator)} · {when}</td></tr>

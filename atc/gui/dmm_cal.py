@@ -14,6 +14,7 @@ from ..i18n import L
 from ..tapesim import SIM_IFACE_DBU
 from . import theme
 from .common import card, dbl_spin, hint, section
+from ..numfmt import nz
 
 
 class DmmCalWidget(QWidget):
@@ -179,11 +180,11 @@ class DmmCalWidget(QWidget):
             r["res"].setText("—")
             return
         cal = IC.output_cal(r["dbfs"], v1)
-        txt = f"0 dBFS = <b>{cal:+.2f} dBu</b>"
+        txt = f"0 dBFS = <b>{nz(cal, 2):+.2f} dBu</b>"
         if v2 > 0:
             lin = IC.linearity_db(r["dbfs"], v1, r["dbfs"] + IC.LIN_STEP_DB, v2)
             col = theme.CHANNEL if abs(lin) <= IC.LIN_TOL_DB else theme.WARN
-            txt += f" · <span style='color:{col}'>lin {lin:+.3f} dB</span>"
+            txt += f" · <span style='color:{col}'>lin {nz(lin, 3):+.3f} dB</span>"
             r["lin"] = lin
         r["cal"] = cal
         r["res"].setText(txt)
@@ -257,7 +258,7 @@ class DmmCalWidget(QWidget):
             sent = self._out_cal(src_out) + lv[0]
             cal = sent - fr.ch[i].level_dbfs - pad
             self.cert.inputs[str(ch)] = cal
-            parts.append(f"{names[i]} In {ch + 1}: 0 dBFS = {cal:+.2f} dBu")
+            parts.append(f"{names[i]} In {ch + 1}: 0 dBFS = {nz(cal, 2):+.2f} dBu")
         self.in_res.setText("✓ " + " · ".join(parts))
 
     # ------------------------------------------------------------------ 3 self-check

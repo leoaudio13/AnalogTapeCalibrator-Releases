@@ -9,6 +9,7 @@ from .. import tapeprog as TP
 from ..i18n import L
 from . import theme
 from .common import LiveText
+from ..numfmt import nz
 
 # which sections each repro step works on (highlighted in the strip)
 STEP_ROLES = {
@@ -103,6 +104,7 @@ class TapeTimeline(QWidget):
         self.follow.setToolTip(L("Khi băng chạy sang phần mới, wizard tự chuyển sang bước dùng phần đó.",
                                  "When the tape moves on to a new section, the wizard moves to the step that uses it."))
         h.addWidget(self.follow)
+        self.follow.setVisible(bool(getattr(page, "follow_demo", False)))   # only the wizard has steps to switch
         v.addLayout(h)
         self.follow.toggled.connect(self._follow)
         self.timer = QTimer(self)
@@ -144,10 +146,10 @@ class TapeTimeline(QWidget):
         nxt = fo.next_section()
         state = "▶" if fo.active else "⏸"
         txt = f"{state} <b>{cur.label()}</b> · {cur.role_name()}"
-        if fo.active and rem is not None:
+        if fo.active and rem is not None and rem >= 0.5:
             txt += f" · ~{rem:.0f} s " + L("còn lại", "left")
         if nxt is not None:
             txt += f" · {L('tiếp', 'next')}: {nxt.label()}"
         if fo.speed_known and abs(fo.speed - 1) > 0.002:
-            txt += f" · {L('tốc độ băng', 'tape speed')} {(fo.speed - 1) * 100:+.2f} %"
+            txt += f" · {L('tốc độ băng', 'tape speed')} {nz((fo.speed - 1) * 100, 2):+.2f} %"
         self.now.setText(txt)

@@ -126,6 +126,38 @@ class AppState(QObject):
     def save_cal_quiet(self):
         self.settings.setValue("audio/levelcal", json.dumps(self.cal.to_dict()))
 
+    # ------------------------------------------------------------------ restart (language change) keeps the session
+    def _restart_file(self) -> Path:
+        return self.docs_dir() / ".restart-session.atcal"
+
+    def save_restart_session(self):
+        try:
+            self.session.setup = self.setup
+            self.session.save(self._restart_file())
+        except OSError:
+            pass
+
+    def restore_restart_session(self) -> bool:
+        """After a restart for a language change: take back the measurements of the session that was open."""
+        f = self._restart_file()
+        if not f.exists():
+            return False
+        try:
+            import time as _t
+            fresh = _t.time() - f.stat().st_mtime < 600
+            old = SS.Session.load(f) if fresh else None
+        except Exception:  # noqa: BLE001
+            old = None
+        try:
+            f.unlink()
+        except OSError:
+            pass
+        if old is None:
+            return False
+        self.session.records, self.session.curves = old.records, old.curves
+        self.session.extras, self.session.created = old.extras, old.created
+        return True
+
     def docs_dir(self) -> Path:
         base = os.environ.get("ATC_DOCS_DIR") or \
             QStandardPaths.writableLocation(QStandardPaths.StandardLocation.DocumentsLocation) or str(Path.home())
@@ -167,7 +199,7 @@ class AppState(QObject):
             self.setup.out_map = list(range(self.setup.tracks))
             self.configure_demo()
         self.save_cfg()
-        self.log.emit(L("Âm thanh: ", "Audio: ") + f"{self.cfg.api} · {self.cfg.in_name} → {self.cfg.out_name} · "
+        self.log.emit(L("Âm thanh: ", "Audio: ") + f"{audio.shown(self.cfg.api)} · {audio.shown(self.cfg.in_name)} → {audio.shown(self.cfg.out_name)} · "
                       f"{int(eng.fs)} Hz · {eng.n_in} in / {eng.n_out} out")
         self.engineChanged.emit()
         return True, ""
@@ -204,6 +236,9 @@ class AppState(QObject):
         eng.sim.configure(s.tracks, s.ips, s.ol_dbu, s.cal_tape.flux, s.op_flux, s.cal_tape.freq_section_db,
                           s.cal_tape.fringing_comp, s.fmt, s.heads)
         eng.sim.program = self.tape_program() or None        # the demo plays the calibration tape's own program
+        for k in s.no_adjust:                                  # a control the machine doesn't have is right as built
+            if k in eng.sim.pots and k in eng.sim.ok:
+                eng.sim.pots[k] = list(eng.sim.ok[k])
 
     # ------------------------------------------------------------------ live analysis
     def in_channels(self) -> list[int]:

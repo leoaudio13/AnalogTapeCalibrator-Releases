@@ -18,6 +18,21 @@ POT_LABEL = {
 }
 
 
+def _wrap_check(text: str):
+    """A checkbox whose text wraps (QCheckBox can't): the box plus a label that toggles it when clicked."""
+    w = QWidget()
+    h = QHBoxLayout(w)
+    h.setContentsMargins(0, 0, 0, 0)
+    h.setSpacing(6)
+    cb = QCheckBox()
+    lb = QLabel(text)
+    lb.setWordWrap(True)
+    lb.mousePressEvent = lambda _e: cb.toggle()
+    h.addWidget(cb, 0, Qt.AlignmentFlag.AlignTop)
+    h.addWidget(lb, 1)
+    return cb, w
+
+
 class DemoPanel(QWidget):
     def __init__(self, state, wizard, parent=None):
         super().__init__(parent)
@@ -31,20 +46,33 @@ class DemoPanel(QWidget):
         outer.addWidget(hint(L("Vặn các chiết áp ảo như trên máy thật và xem đồng hồ của wizard. Vị trí đúng bị ẩn.",
                                "Turn the virtual pots as on a real machine and watch the wizard's meters. The correct "
                                "positions are hidden.")))
-        self.follow = QCheckBox(L("Máy demo theo wizard (tự đổi băng / đoạn)", "Demo follows the wizard (tape / section)"))
+        self.follow, w = _wrap_check(L("Máy demo theo wizard (tự đổi băng / đoạn)", "Demo follows the wizard (tape / section)"))
         self.follow.setChecked(True)
         self.follow.toggled.connect(lambda on: setattr(self.wizard, "follow_demo", on))
-        outer.addWidget(self.follow)
+        outer.addWidget(w)
         outer.addWidget(section(L("Băng", "Tape")))
         h = QHBoxLayout()
         self.grp = QButtonGroup(self)
         self.r_mrl = QRadioButton(L("Băng chuẩn", "Cal tape"))
         self.r_flut = QRadioButton("Flutter 3150")
         self.r_blank = QRadioButton(L("Băng trắng", "Blank"))
-        for b in (self.r_mrl, self.r_flut, self.r_blank):
+        radios = (self.r_mrl, self.r_flut, self.r_blank)
+        for b in radios:
             self.grp.addButton(b)
-            h.addWidget(b)
-        outer.addLayout(h)
+        try:
+            wide = sum(int(b.sizeHint().width()) for b in radios) + 12 > 280     # long translations: two rows
+        except (TypeError, ValueError):
+            wide = False
+        if wide:
+            g = QGridLayout()
+            g.setContentsMargins(0, 0, 0, 0)
+            for k, b in enumerate(radios):
+                g.addWidget(b, k // 2, k % 2)
+            outer.addLayout(g)
+        else:
+            for b in radios:
+                h.addWidget(b)
+            outer.addLayout(h)
         h2 = QHBoxLayout()
         self.rec = QCheckBox("Record")
         self.b_rew = QPushButton(L("Tua && Play", "Rewind && Play"))
@@ -70,12 +98,13 @@ class DemoPanel(QWidget):
         outer.addWidget(sc, 1)
         self.b_reset = QPushButton(L("Làm lệch lại (máy chưa cân)", "Mis-align again"))
         outer.addWidget(self.b_reset)
-        self.mismatch = QCheckBox(L("Interface lệch kênh (+0,4 dB, 1 mẫu trễ)", "Interface channel mismatch (+0.4 dB, 1 sample late)"))
+        self.mismatch, mw = _wrap_check(L("Interface lệch kênh (+0,4 dB, 1 mẫu trễ)", "Interface channel mismatch (+0.4 dB, 1 sample late)"))
         self.mismatch.setToolTip(L("Mô phỏng interface có ngõ vào thứ 2 nóng hơn 0,4 dB và trễ 1 mẫu — đo lại bằng 'Khớp kênh'.",
                                    "Simulates an interface whose 2nd input is 0.4 dB hot and 1 sample late — fix it with "
                                    "'Channel match'."))
         self.mismatch.toggled.connect(self._mismatch)
-        outer.addWidget(self.mismatch)
+        mw.setToolTip(self.mismatch.toolTip())
+        outer.addWidget(mw)
         self.sliders: dict[tuple[str, int], QSlider] = {}
         self.grp.buttonClicked.connect(self._tape)
         self.rec.toggled.connect(self._rec)
@@ -119,11 +148,16 @@ class DemoPanel(QWidget):
         self.sliders.clear()
         if sim is None:
             return
+        for i in range(self.grid.rowCount()):
+            self.grid.setRowStretch(i, 0)         # a stretch left from a build with fewer rows opened a gap mid-list
         sel = self.trk.currentData()
         tracks = list(range(sim.tracks)) if sel in (None, -1) else [sel]
         names = self.state.setup.track_names()
+        missing = set(self.state.setup.no_adjust)
         r = 0
         for nm in POT_NAMES + HEAD_POTS:
+            if nm in missing:
+                continue                           # the machine has no such control (e.g. a Studer C37's repro LF)
             ks = [0] if nm in HEAD_POTS else tracks
             for k in ks:
                 lb = QLabel(L(*POT_LABEL[nm]) + ("" if nm in HEAD_POTS or len(ks) == 1 and sim.tracks == 1 else
@@ -183,6 +217,9 @@ class DemoPanel(QWidget):
         sim = self.state.sim
         if sim is not None:
             sim._make_pots()
+            for k in self.state.setup.no_adjust:
+                if k in sim.pots and k in sim.ok:
+                    sim.pots[k] = list(sim.ok[k])
             self._build()
 
     def _sync(self):

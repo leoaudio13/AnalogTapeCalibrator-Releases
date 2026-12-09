@@ -120,6 +120,9 @@ def run(lang: str) -> int:
     pump(2.0)
     ap = wiz.panel("rep_az")
     check(ap.meters.deltas and ap.meters.deltas[1] is not None and abs(ap.meters.deltas[1]) > 3, "azimuth error shown")
+    rb = st.session.records.get("rep_az")
+    check(rb is not None and rb.before and abs(rb.before[1]) > 3 and not rb.after and not ap.done(),
+          "azimuth 'before' = the machine as found (not a result yet)")
     sim.set_pot("rep_az", 0, sim.ok["rep_az"][0])
     pump(2.0)
     check(abs(ap.meters.deltas[1]) < 3, f"azimuth aligned ({ap.meters.deltas[1]})")
@@ -166,6 +169,11 @@ def run(lang: str) -> int:
     ys = rp.view.resp.traces["t0"].y
     check(np.all(np.abs(np.diff(ys[np.isfinite(ys)])) < 6), "response curve without jumps")
     check(rp.timeline is not None and rp.timeline.isVisible(), "tape timeline shown")
+    st.session.records.pop("rep_resp", None)
+    rp.leave_by_tape()                                    # what follow-the-tape does before it moves to another step
+    check("rep_resp" in st.session.records and "rep_resp" in st.session.curves, "complete tape response kept on leaving")
+    t0 = rp.view.resp.traces["t0"]
+    check(len(t0.x) >= n_resp and t0.dots, "response drawn per tape tone, with dots")
     rp._save()
     check("rep_resp" in st.session.curves, "response curve saved")
     sim.prog_scale, sim.min_tone, sim.gap = 0.25, 1.5, 1.2
@@ -255,11 +263,29 @@ def run(lang: str) -> int:
     html = SS.report_html(st.session, {})
     check("Engineered for Clarity." in html, "report slogan")
 
+    # ---- language restart keeps the measurements; display details
+    nrec = len(st.session.records)
+    st.save_restart_session()
+    st.session.records.clear()
+    check(st.restore_restart_session() and len(st.session.records) == nrec, "session kept across a language restart")
+    check(not st.restore_restart_session(), "restart file used once")
+    from atc.gui.widgets import sgn as _sgn
+    from atc.gui.plots import _ticks as _tk
+    check(_sgn(-0.001) == "+0.00" and _sgn(-0.006) == "−0.01", "no −0.00")
+    check(0.0 in _tk(-0.1, 0.1, 0.025) and all(abs(v * 40 - round(v * 40)) < 1e-9 for v in _tk(-0.1, 0.1, 0.025)),
+          "axis ticks without float drift")
+    mp.catalog.setText("99Z123")
+    mp._catalog_changed()
+    check("⚠" in mp.prog_info.text() and "21J403" in mp.prog_info.text(), "unreadable catalog number flagged")
+
     # ---- calibration tape by MRL number, machine adjustments, follow the tape, adjustment photo (Ralph Zund)
     goto("machine")
     mp.machine.setCurrentIndex(mp.machine.findData("studer_c37"))
     pump(0.2)
     check(not st.setup.has("rep_lf") and not mp.adj["rep_lf"].isChecked(), "C37: no repro LF EQ")
+    check(not any(k[0] == "rep_lf" for k in w.demo.sliders) and ("rep_hf", 0) in w.demo.sliders,
+          "demo machine: no repro LF pot on a C37")
+    check(all(abs(a - b) < 1e-9 for a, b in zip(sim.pots["rep_lf"], sim.ok["rep_lf"])), "demo: missing control is right as built")
     mp.catalog.setText("21j403")
     mp._catalog_changed()
     pump(0.2)
@@ -270,7 +296,7 @@ def run(lang: str) -> int:
     check(st.follower is not None and len(st.follower.prog) == 18 and sim.program, "follower + demo use the 21J403 program")
     goto("rep_resp")
     rp = wiz.panel("rep_resp")
-    check("bass" in rp.instr.text(), "repro response: no-bass-EQ note for the C37")
+    check("repro lf" in rp.instr.text().lower(), "repro response: no-bass-EQ note for the C37")
     hfp = wiz.panel("rep_hf")
     goto("rep_hf")
     check("16 kHz" in hfp.instr.text() and "8 kHz" in hfp.instr.text(), "HF EQ step names the tape's HF tones")
@@ -372,8 +398,12 @@ def run(lang: str) -> int:
     goto("levelcal")
     lcp = wiz.panel("levelcal")
     lcp._match()
-    pump(4.0)
     cal = st.cal
+    for _ in range(24):                     # 3 s of noise; under load (e.g. a VM build) it can take longer
+        pump(0.5)
+        if cal.match_db and "chmatch" in st.session.records:
+            break
+    pump(0.3)
     check(cal.match_ref == st.in_channels()[0] and abs(cal.match_gain_db(st.in_channels()[1]) + 0.4) < 0.03,
           f"channel match found the 0.4 dB interface error ({cal.match_db})")
     check(abs(cal.match_lag_us(st.in_channels()[1]) - 1e6 / st.engine.fs) < 1.5, f"channel match lag ({cal.match_us})")
@@ -445,7 +475,7 @@ def run(lang: str) -> int:
     check(dm._save() and st.cal.cert() is not None and "Keysight" in st.cal.cert().summary(), "certificate saved")
     check("ifacecal" in st.session.records, "certificate in the session")
     html = SS.report_html(st.session, {})
-    check(("verified with" in html or "đã kiểm tra với" in html) and "34461A" in html, "report shows the DMM certificate")
+    check(__import__("atc.i18n").i18n.L("đã kiểm tra với ", "verified with ") in html and "34461A" in html, "report shows the DMM certificate")
     corr = st.loop_correction(0, np.array([1000.0, 10000.0]))
     check(corr is not None and np.all(np.abs(corr) < 0.1), "loop correction available for response curves")
     dm.shutdown()
@@ -455,9 +485,9 @@ def run(lang: str) -> int:
     from atc import updater as _upd
     from atc.i18n import L as _L
     upd = w.updates
-    check(_L("Kiểm tra", "Check") in upd.button.text() and w.p_log.b_update.isEnabled(), "update button in header + Log page")
+    check(upd.button.text() == _L("⟳  Kiểm tra cập nhật", "⟳  Check for updates") and w.p_log.b_update.isEnabled(), "update button in header + Log page")
     upd._checked(None, None, False)
-    check(_L("mới nhất", "latest") in w.p_log.upd_lbl.text(), "up-to-date status")
+    check(_L(f"Bạn đang dùng bản mới nhất ({_upd.VERSION}).", f"You have the latest version ({_upd.VERSION}).") in w.p_log.upd_lbl.text(), "up-to-date status")
     st.settings.setValue("update/skip", "9.0.0")                      # don't open the modal window in the test
     rel = _upd.Release("9.0.0", "v9.0.0", "- new", "https://github.com/x", "2026-12-07",
                        [_upd.Asset("AnalogTapeCalibrator-9.0.0-macOS-Universal.zip", "https://github.com/x/a.zip"),

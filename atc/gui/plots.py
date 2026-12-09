@@ -36,6 +36,12 @@ LOG_TICKS = [10, 20, 30, 40, 50, 60, 80, 100, 200, 300, 400, 500, 600, 800, 1000
 LOG_LABELS = {10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000}
 
 
+def _ticks(a: float, b: float, st: float) -> list[float]:
+    """Tick values a…b every `st`, computed per index (no float drift: zero shows as 0, not 1e-17)."""
+    k0, k1 = math.ceil(a / st - 1e-9), math.floor(b / st + 1e-9)
+    return [0.0 if k == 0 else round(k * st, 10) for k in range(k0, k1 + 1)]
+
+
 def f_label(f: float) -> str:
     return f"{f / 1000:g}k" if f >= 1000 else f"{f:g}"
 
@@ -51,6 +57,7 @@ class Trace:
     wrap: bool = False      # phase: break the line on ±180° jumps
     bars: bool = False      # 1/3-octave bars (x = centre frequencies)
     fill: bool = False
+    dots: bool = False      # a dot on every point (measured tones); a single point is always drawn as a dot
 
 
 class PlotView(QWidget):
@@ -67,6 +74,7 @@ class PlotView(QWidget):
         self.y0, self.y1 = y_range
         self.y_unit, self.x_unit, self.title = y_unit, x_unit, title
         self.y_ticks: list[float] | None = None
+        self.y_fmt = None                       # optional tick / readout label for a y value (e.g. a log axis)
         self.traces: dict[str, Trace] = {}
         self.order: list[str] = []
         self.markers: list[tuple[float, str, str]] = []     # (x, color, label)
@@ -81,9 +89,10 @@ class PlotView(QWidget):
         self._bg_key = None
 
     # ------------------------------------------------------------------ data
-    def set_trace(self, key, x, y, color, width=1.4, dash=False, name="", wrap=False, bars=False, fill=False):
+    def set_trace(self, key, x, y, color, width=1.4, dash=False, name="", wrap=False, bars=False, fill=False,
+                  dots=False):
         self.traces[key] = Trace(np.asarray(x, float), np.asarray(y, float), QColor(color), width, dash, name, wrap,
-                                 bars, fill)
+                                 bars, fill, dots)
         if key not in self.order:
             self.order.append(key)
         self.update()
@@ -160,7 +169,7 @@ class PlotView(QWidget):
         ratio) until the size, the view or one of those inputs changes: each live update then only draws the curves."""
         r = self.plot_rect()
         dpr = self.devicePixelRatioF()
-        key = (self.width(), self.height(), dpr, self.x0, self.x1, self.y0, self.y1, self.xlog, self.y_unit,
+        key = (self.width(), self.height(), dpr, self.x0, self.x1, self.y0, self.y1, self.xlog, self.y_unit, id(self.y_fmt),
                tuple(self.y_ticks) if self.y_ticks is not None else None, tuple(self.hlines), tuple(self.bands))
         if self._bg is not None and key == self._bg_key:
             return self._bg
@@ -197,23 +206,17 @@ class PlotView(QWidget):
                         p.drawText(QRectF(x - 24, r.bottom() + 3, 48, 16), Qt.AlignmentFlag.AlignHCenter, f_label(f))
         else:
             st = nice_step(self.x1 - self.x0, max(2, int(r.width() / 80)))
-            v = math.ceil(self.x0 / st) * st
-            while v <= self.x1 + 1e-9:
+            for v in _ticks(self.x0, self.x1, st):
                 x = float(self.fx(v))
                 p.setPen(QPen(QColor(theme.GRID if abs(v) > 1e-9 else "#4A505A"), 1))
                 p.drawLine(QPointF(x, r.top()), QPointF(x, r.bottom()))
                 p.setPen(QColor(theme.MUTED))
                 p.drawText(QRectF(x - 30, r.bottom() + 3, 60, 16), Qt.AlignmentFlag.AlignHCenter, f"{v:g}")
-                v += st
         # grid y
         ticks = self.y_ticks
         if ticks is None:
             st = nice_step(self.y1 - self.y0, max(2, int(r.height() / 36)))
-            ticks = []
-            v = math.ceil(self.y0 / st) * st
-            while v <= self.y1 + 1e-9:
-                ticks.append(v)
-                v += st
+            ticks = _ticks(self.y0, self.y1, st)
         for v in ticks:
             if not (self.y0 - 1e-9 <= v <= self.y1 + 1e-9):
                 continue
@@ -222,7 +225,7 @@ class PlotView(QWidget):
             p.drawLine(QPointF(r.left(), y), QPointF(r.right(), y))
             p.setPen(QColor(theme.MUTED))
             p.drawText(QRectF(0, y - 8, ML - 6, 16), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
-                       f"{v:g}{self.y_unit}")
+                       self.y_fmt(v) if self.y_fmt else f"{v:g}{self.y_unit}")
         for yv, col in self.hlines:
             if self.y0 <= yv <= self.y1:
                 p.setPen(QPen(QColor(col), 1, Qt.PenStyle.DashLine))
@@ -312,6 +315,15 @@ class PlotView(QWidget):
             p.setPen(pen)
             for poly in self._polylines(t, r):
                 p.drawPolyline(poly)
+            if t.dots or len(t.x) < 2:
+                p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(t.color)
+                rad = max(2.5, t.width * 1.6)
+                for xv, yv in zip(t.x, t.y):
+                    if np.isfinite(yv) and self.x0 <= xv <= self.x1:
+                        p.drawEllipse(QPointF(float(self.fx(xv)), float(self.fy(yv))), rad, rad)
+                p.setBrush(Qt.BrushStyle.NoBrush)
         # markers
         for xv, col, label in self.markers:
             if not (self.x0 <= xv <= self.x1):
@@ -373,7 +385,7 @@ class PlotView(QWidget):
                 if t.x[0] <= xv <= t.x[-1]:
                     yv = float(np.interp(xv, t.x, t.y))
                     if np.isfinite(yv):
-                        parts.append(f"{yv:.1f}{self.y_unit}")
+                        parts.append(self.y_fmt(yv) if self.y_fmt else f"{yv:.1f}{self.y_unit}")
                         cols.append(t.color)
             x = r.left() + 6
             for s, c in zip(parts, cols):

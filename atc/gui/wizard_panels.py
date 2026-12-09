@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QFileDia
                                QLineEdit, QProgressBar, QPushButton, QSplitter, QTableWidget, QTableWidgetItem, QVBoxLayout,
                                QWidget)
 
-from .. import adjmap as AM, analysis as A, tapeprog as TP, machines, standards as S, tapes, wizard as W
+from .. import adjmap as AM, analysis as A, audio, tapeprog as TP, machines, standards as S, tapes, wizard as W
 from ..i18n import L
 from ..setup import DBV_M10, volts_to_dbu
 from ..tapesim import HOLD_AZ10, HOLD_REF, hold_index_for
@@ -22,6 +22,12 @@ from . import theme
 from .common import LiveText, card, combo, dbl_spin, fmt, hint, int_spin, row, section
 from .plots import PlotView
 from .widgets import Capture, DeltaMeters, MeasureView, PhasePane, sgn, track_color
+from ..numfmt import nz
+
+
+def _pct_log(v: float) -> str:
+    """Label for a log10(%) axis value."""
+    return f"{10 ** v:.3g} %"
 
 
 def _prog_line(prog) -> str:
@@ -95,6 +101,13 @@ class StepPanel(QWidget):
     def done(self) -> bool:
         r = self.state.session.records.get(self.key)
         return r is not None and r.ok is not False and (r.ok is True or not r.after or self.key == "perf")
+
+    def capture_before(self, values, unit: str, target: str = ""):
+        """The first complete reading of a step is its 'before' in the report (the machine as found), until the user
+        stores one with 'Store before'. Not a result: the step is not marked done by it."""
+        if self.key in self.state.session.records or not values or any(v is None for v in values):
+            return
+        self.state.session.record(self.key, W.step_title(self.key), unit, list(values), False, target, as_before=True)
 
     @property
     def s(self):
@@ -199,7 +212,7 @@ class MachinePanel(StepPanel):
                            (L("Slow sweep", "Slow sweep"), "sweep")])
         v2.addWidget(row(L("Loại", "Type"), self.kind))
         self.flux = combo([(S.flux_label(f), f) for f in ["200", "250", "G320", "355", "500"]])
-        v2.addWidget(row("Fluxivity", self.flux))
+        v2.addWidget(row(L("Fluxivity", "Fluxivity"), self.flux))
         self.sec_db = dbl_spin(-10.0, -20.0, 0.0, " dB", 0, 10.0)
         v2.addWidget(row(L("Phần đáp tuyến", "Frequency section"), self.sec_db,
                          L("Mức của phần đáp tuyến so với reference fluxivity — xem tờ hướng dẫn kèm băng.",
@@ -253,7 +266,7 @@ class MachinePanel(StepPanel):
         self._sel(self.op, s.op_flux)
         k = self.ol.findData(round(s.ol_dbu, 2))
         if k < 0:
-            self.ol.addItem(f"{s.ol_dbu:+.1f} dBu", s.ol_dbu)
+            self.ol.addItem(f"{nz(s.ol_dbu, 1):+.1f} dBu", s.ol_dbu)
             k = self.ol.count() - 1
         self.ol.setCurrentIndex(k)
         ct = s.cal_tape
@@ -313,6 +326,11 @@ class MachinePanel(StepPanel):
                               "number built from MRL's numbering pattern — check it against the tape's sheet"))
             self._mrl_msg = part.describe() + ((" · ⚠ " + "; ".join(msgs)) if msgs else "")
             self._loading = False
+        elif self.catalog.text().strip() and self.maker.currentData() == "MRL":
+            self._mrl_msg = "⚠ " + L("Không đọc được mã này (mã MRL 6 ký tự, vd. 21J403). Chọn loại băng, fluxivity… bằng tay, "
+                                     "hoặc gõ các tone ở 'Tone trên băng'.",
+                                     "This number isn't one the app can read (MRL 6-character numbers, e.g. 21J403). Set "
+                                     "the tape type, fluxivity… by hand, or type its tones under 'Tones on the tape'.")
         self._changed()
 
     @staticmethod
@@ -495,7 +513,7 @@ class InterfacePanel(StepPanel):
         n_in = eng.n_in if eng else 2
         n_out = eng.n_out if eng else 2
         cfg = self.state.cfg
-        self.dev.setText(f"<b>{cfg.api}</b> · {cfg.in_name} → {cfg.out_name} · {n_in} in / {n_out} out" +
+        self.dev.setText(f"<b>{audio.shown(cfg.api)}</b> · {audio.shown(cfg.in_name)} → {audio.shown(cfg.out_name)} · {n_in} in / {n_out} out" +
                          ("" if eng else f" · <span style='color:{theme.DANGER}'>{L('chưa mở', 'not open')}</span>") +
                          (f"<br><span style='color:{theme.WARN}'>" + L(f"Interface chỉ có {n_in} ngõ vào — đo {n_in} track "
                                                                         f"một lần.", f"The interface has only {n_in} inputs "
@@ -720,16 +738,16 @@ class LevelCalPanel(StepPanel):
             co = s.out_map[i] if i < len(s.out_map) else i
             if c.matched(ci):
                 m = L("tham chiếu", "reference") if ci == c.match_ref else \
-                    f"{c.match_gain_db(ci):+.2f} dB {c.match_lag_us(ci):+.0f} µs"
+                    f"{nz(c.match_gain_db(ci), 2):+.2f} dB {nz(c.match_lag_us(ci), 0):+.0f} µs"
             else:
                 m = "—"
-            for col, txt in enumerate((names[i], f"In {ci + 1}: {c.in_cal(ci):+.2f}", f"Out {co + 1}: {c.out_cal(co):+.2f}", m)):
+            for col, txt in enumerate((names[i], f"In {ci + 1}: {nz(c.in_cal(ci), 2):+.2f}", f"Out {co + 1}: {nz(c.out_cal(co), 2):+.2f}", m)):
                 self.table.setItem(i, col, QTableWidgetItem(txt))
         # mode text
         if c.relative:
             if c.rel_ready:
-                t = L(f"Chuẩn theo băng đã đặt: 0 dBFS = {c.rel_offset:+.2f} dBu (gồm pad). {c.rel_note}",
-                      f"tape reference set: 0 dBFS = {c.rel_offset:+.2f} dBu (pad included). {c.rel_note}")
+                t = L(f"Chuẩn theo băng đã đặt: 0 dBFS = {nz(c.rel_offset, 2):+.2f} dBu (gồm pad). {c.rel_note}",
+                      f"tape reference set: 0 dBFS = {nz(c.rel_offset, 2):+.2f} dBu (pad included). {c.rel_note}")
             else:
                 t = L("Chuẩn sẽ đặt ở bước <b>Repro level</b>: chỉnh track tham chiếu theo đồng hồ console / đồng hồ bạn tin, "
                       "rồi bấm <i>Dùng làm chuẩn</i>. Các track khác app tự so với track đó.",
@@ -761,16 +779,16 @@ class LevelCalPanel(StepPanel):
             if top + 0.01 < need:
                 more = math.ceil((need - top) / 2) * 2
                 self.headroom.setText(f"<span style='color:{theme.WARN}'>" + L(
-                    f"⚠ Ngõ vào clip ở {top:+.1f} dBu, phép đo MOL cần ≈ {need:+.0f} dBu → thêm pad ≥ {more:.0f} dB "
+                    f"⚠ Ngõ vào clip ở {nz(top, 1):+.1f} dBu, phép đo MOL cần ≈ {nz(need, 0):+.0f} dBu → thêm pad ≥ {more:.0f} dB "
                     "(hoặc bỏ qua đo MOL).",
-                    f"⚠ Inputs clip at {top:+.1f} dBu; the MOL test needs ≈ {need:+.0f} dBu → add ≥ {more:.0f} dB of pad "
+                    f"⚠ Inputs clip at {nz(top, 1):+.1f} dBu; the MOL test needs ≈ {nz(need, 0):+.0f} dBu → add ≥ {more:.0f} dB of pad "
                     "(or skip the MOL test).") + "</span>")
             else:
-                self.headroom.setText(L(f"✓ Ngõ vào chịu tới {top:+.1f} dBu (MOL cần ≈ {need:+.0f} dBu).",
-                                        f"✓ Inputs take up to {top:+.1f} dBu (MOL needs ≈ {need:+.0f} dBu)."))
+                self.headroom.setText(L(f"✓ Ngõ vào chịu tới {nz(top, 1):+.1f} dBu (MOL cần ≈ {nz(need, 0):+.0f} dBu).",
+                                        f"✓ Inputs take up to {nz(top, 1):+.1f} dBu (MOL needs ≈ {nz(need, 0):+.0f} dBu)."))
         if c.match_ref >= 0:
             by_ch = {ch: names[i] for i, ch in enumerate(s.in_map[:s.tracks])}
-            parts = [f"{by_ch.get(int(k), 'In ' + str(int(k) + 1))} {float(v):+.2f} dB / {c.match_lag_us(int(k)):+.1f} µs"
+            parts = [f"{by_ch.get(int(k), 'In ' + str(int(k) + 1))} {nz(float(v), 2):+.2f} dB / {nz(c.match_lag_us(int(k)), 1):+.1f} µs"
                      for k, v in c.match_db.items()]
             flat = max([float(v) for v in c.match_flat_db.values()] or [0.0])
             self.cm_res.setText(L(f"✓ Đã khớp kênh ({c.match_date}): ", f"✓ Channels matched ({c.match_date}): ")
@@ -874,7 +892,7 @@ class LevelCalPanel(StepPanel):
             c.set_out(co, out_cal)
             c.out_trusted = True
             self.state.save_cal()
-            self.lb_res.setText(f"Out {co + 1}: {meas:.2f} dBFS → <b>0 dBFS = {out_cal:+.2f} dBu</b>")
+            self.lb_res.setText(f"Out {co + 1}: {meas:.2f} dBFS → <b>0 dBFS = {nz(out_cal, 2):+.2f} dBu</b>")
             self.state.session.record("levelcal", W.step_title("levelcal"), "dBu", [out_cal], True, "0 dBFS",
                                       "loopback", [f"Out {co + 1}"])
             return
@@ -885,7 +903,7 @@ class LevelCalPanel(StepPanel):
             c.set_in(c.match_ref, cal_in - c.match_gain_db(ci))           # matched inputs share the reference value
         c.in_trusted = True
         self.state.save_cal()
-        self.lb_res.setText(f"In {ci + 1}: {meas:.2f} dBFS ← {out_dbu:+.2f} dBu → <b>0 dBFS = {cal_in:+.2f} dBu</b>")
+        self.lb_res.setText(f"In {ci + 1}: {meas:.2f} dBFS ← {nz(out_dbu, 2):+.2f} dBu → <b>0 dBFS = {nz(cal_in, 2):+.2f} dBu</b>")
         self.state.session.record("levelcal", W.step_title("levelcal"), "dBu", [cal_in], True, "0 dBFS", "loopback",
                                   [f"In {ci + 1}"])
 
@@ -944,7 +962,7 @@ class LevelCalPanel(StepPanel):
         c.match_date = time.strftime("%Y-%m-%d %H:%M")
         self.state.save_cal()
         self.state.tracker.reset()
-        parts = [f"{names[i]} {r.gain_db[i]:+.2f} dB / {r.lag_us[i]:+.1f} µs" for i in range(len(chs)) if i != ref_i]
+        parts = [f"{names[i]} {nz(r.gain_db[i], 2):+.2f} dB / {nz(r.lag_us[i], 1):+.1f} µs" for i in range(len(chs)) if i != ref_i]
         flat = max([r.flat_db[i] for i in range(len(chs)) if i != ref_i] or [0.0])
         self.cm_res.setText(L("✓ Đã khớp: ", "✓ Matched: ") + "; ".join(parts) +
                             L(f" · đáp tuyến giữa các kênh lệch ≤ {flat:.2f} dB", f" · response difference ≤ {flat:.2f} dB"))
@@ -1109,6 +1127,15 @@ class LevelPanel(StepPanel):
             if self.key == "rep_level":
                 self.demo_hold_freq(1000.0, ("ref",), HOLD_REF)
             else:
+                sim = self.state.sim
+                prog = self.state.tape_program()
+                if sim is not None and sim.program and TP.advice(prog):
+                    # 10 kHz is too short on this tape: the demo plays the tone the step tells you to use
+                    best = TP.nearest_hf(prog)
+                    sec = next((prog[i] for i in best if prog[i].role in TP.AZ_ROLES), None)
+                    if sec is not None:
+                        self.demo_hold_freq(sec.freq, (sec.role,), hold_index_for(10000.0))
+                        return
                 self.demo_hold_freq(10000.0, ("az_10k", "resp"), hold_index_for(10000.0))
 
     def leave(self):
@@ -1156,8 +1183,8 @@ class LevelPanel(StepPanel):
         tape = self.s.cal_tape
         c.rel_note = f"{self.s.track_names()[i]} · {tape.maker} {tape.flux} nWb/m · {time.strftime('%Y-%m-%d %H:%M')}"
         self.state.save_cal()
-        self.state.log.emit(L(f"Chuẩn theo băng: track {self.s.track_names()[i]} → 0 dBFS = {c.rel_offset:+.2f} dBu",
-                              f"tape reference: track {self.s.track_names()[i]} → 0 dBFS = {c.rel_offset:+.2f} dBu"))
+        self.state.log.emit(L(f"Chuẩn theo băng: track {self.s.track_names()[i]} → 0 dBFS = {nz(c.rel_offset, 2):+.2f} dBu",
+                              f"tape reference: track {self.s.track_names()[i]} → 0 dBFS = {nz(c.rel_offset, 2):+.2f} dBu"))
         self._rel_view()
 
     def on_frame(self, fr):
@@ -1195,8 +1222,8 @@ class LevelPanel(StepPanel):
             cs = fo.current()
             if cs.role not in ("ref", "ref_end") and abs(cs.level_db) > 0.5:
                 self.info.setText(f"<span style='color:{theme.WARN}'>" + L(
-                    f"Đây là 1 kHz của phần đáp tuyến ({cs.level_db:+.0f} dB) — dùng tone reference ở đầu / cuối băng.",
-                    f"This is the frequency-section 1 kHz ({cs.level_db:+.0f} dB) — use the reference tone at the start / "
+                    f"Đây là 1 kHz của phần đáp tuyến ({nz(cs.level_db, 0):+.0f} dB) — dùng tone reference ở đầu / cuối băng.",
+                    f"This is the frequency-section 1 kHz ({nz(cs.level_db, 0):+.0f} dB) — use the reference tone at the start / "
                     "end of the tape.") + "</span>")
                 self.meters.set_data(names, [None] * len(names))
                 self._ok_since = None
@@ -1213,7 +1240,7 @@ class LevelPanel(StepPanel):
             return
         ev = W.evaluate_level(fr, s, self.state.cal, tgt.dbu, tgt.tol)
         self._last = ev
-        vals = [f"{e.dbu:+.2f} dBu · {sgn(e.dbu - s.ol_dbu, 2)} VU" for e in ev]
+        vals = [f"{nz(e.dbu, 2):+.2f} dBu · {sgn(e.dbu - s.ol_dbu, 2)} VU" for e in ev]
         self.meters.set_data(names[:len(ev)], [e.delta for e in ev], vals, tgt.tol)
         self.info.setText(warn + f"<b>{fr.freq:,.0f} Hz</b> · " + self._target_text())
         if not self._have_before:
@@ -1331,10 +1358,12 @@ class AzimuthPanel(StepPanel):
             self._lf_dt = az.get("dt_us", 0.0) * 1e-6
         ev = W.evaluate_phase(fr, s, self.state.cal, S.TOL["azimuth_deg"])
         self._last = (fr, ev)
-        vals = [f"{e.extra['dt_us']:+.2f} µs" + (f" · {e.extra['arcmin']:+.1f}′" if e.extra.get('arcmin') is not None
+        vals = [f"{nz(e.extra['dt_us'], 2):+.2f} µs" + (f" · {nz(e.extra['arcmin'], 1):+.1f}′" if e.extra.get('arcmin') is not None
                                                   and i > 0 else "") for i, e in enumerate(ev)]
         self.meters.set_data(names[:len(ev)], [e.delta if i != s.ref_track else None for i, e in enumerate(ev)], vals)
         az = W.azimuth_summary(fr, s)
+        if fr.freq > 5000 and self.state.tracker.stable():
+            self.capture_before([e.delta for e in ev], "°", f"0° @ {fr.freq:,.0f} Hz")
         slip = ""
         if self._lf_dt is not None and fr.freq > 5000 and A.cycle_slip_warning(self._lf_dt, fr.freq):
             slip = (f"<br><span style='color:{theme.DANGER}'>" +
@@ -1344,7 +1373,7 @@ class AzimuthPanel(StepPanel):
         am = az.get("arcmin")
         self.info.setText(f"<b>{fr.freq:,.0f} Hz</b> · {names[s.ref_track]} ↔ {names[-1]}: "
                           f"<b>{sgn(az['phase'], 1)}°</b> · {sgn(az['dt_us'], 2)} µs"
-                          + (f" · ≈ {sgn(am, 1)}′ ⚠" if am is not None else "")
+                          + (f" · ≈ {sgn(am, 1)}′" if am is not None else "")
                           + f" · {L('tổng L+R mất', 'L+R sum loss')} {az['sum_loss_db']:.1f} dB" + slip)
         # XY of reference vs selected track, phase response from the tones seen so far
         k = min(self.view.other_track(), len(fr.ch) - 1)
@@ -1355,7 +1384,7 @@ class AzimuthPanel(StepPanel):
             f = np.array([p.freq for p in pts])
             for i in range(min(len(names), len(pts[0].phase_deg))):
                 self.view.plot.set_trace(f"t{i}", f, np.array([p.phase_deg[i] for p in pts]), track_color(i), 1.6,
-                                         name=names[i])
+                                         name=names[i], dots=True)
 
     def _save(self, before: bool):
         if not self._last:
@@ -1466,10 +1495,9 @@ class ResponsePanel(StepPanel):
         extra = self._lf_note()
         fo = self._fo()
         if fo is not None:
-            extra += L(" App đo từng tone đúng theo thứ tự trên băng (" +
-                       ", ".join(sec.label() for sec in fo.prog if sec.role == "resp") + ").",
-                       " The app measures each tone in the tape's own order (" +
-                       ", ".join(sec.label() for sec in fo.prog if sec.role == "resp") + ").")
+            tones = ", ".join(sec.label() for sec in fo.prog if sec.role == "resp")
+            extra += L(f" App đo từng tone đúng theo thứ tự trên băng ({tones}).",
+                       f" The app measures each tone in the tape's own order ({tones}).")
         self.instr.setText(base + extra)
         if self.record_step:
             self.demo_record(True)
@@ -1493,9 +1521,11 @@ class ResponsePanel(StepPanel):
             self.timer.stop()
             self.state.stop_gen("wizard")
             self.b_run.setText(L("▶ Chạy", "▶ Run"))
+            self.view.set_message("")
             return
         self.b_run.setText(L("■ Dừng", "■ Stop"))
         self._ema = {}
+        self._run_t0 = time.monotonic()
         self.demo_record(True)
         if self.mode.currentData() == "noise":
             self._noise = self.state.play_noise(-20.0, owner="wizard")
@@ -1526,6 +1556,19 @@ class ResponsePanel(StepPanel):
         tr = A.transfer_periodic(x, src.buf, eng.fs, min(self.s.ref_track, x.shape[1] - 1), 2, latest=True)
         self._tf = tr
         names = self.s.track_names()
+        coh = float(np.mean(tr.coh[(tr.freqs > 100) & (tr.freqs < 10000)]))
+        if coh < 0.4 and time.monotonic() - getattr(self, "_run_t0", 0.0) > 1.5:
+            # what comes back is not the noise the app sends: no curve (it would be meaningless)
+            self.view.clear(keep_ref=True)
+            self._ema.clear()
+            self.view.set_message(L("Không nhận lại được noise app phát (coherence thấp). Máy đang Record băng trắng và "
+                                    "nghe đầu Repro chưa? Dây ra/vào đúng kênh chưa?",
+                                    "The noise the app sends is not coming back (low coherence). Is the machine "
+                                    "recording blank tape and monitoring repro? Are the outputs / inputs wired to the "
+                                    "right channels?"))
+            self.view.set_info(f"coherence {coh:.2f}")
+            return
+        self.view.set_message("")
         top = S.response_freqs(self.s.ips)[-1]
         a = 0.65                     # light smoothing between updates: steady, but a pot turn shows within ≈ ½ s
         for i in range(x.shape[1]):
@@ -1545,8 +1588,7 @@ class ResponsePanel(StepPanel):
                 ph = np.where(np.isfinite(prev[1]), np.degrees(np.angle(z)), ph)
             self._ema[i] = (m, ph)
             self.view.set_track(i, names[i], g, m, ph)
-        coh = float(np.mean(tr.coh[(tr.freqs > 100) & (tr.freqs < 10000)]))
-        dts = ", ".join(f"{names[i]} {tr.inter_dt_s[i] * 1e6:+.2f} µs" for i in range(1, x.shape[1]))
+        dts = ", ".join(f"{names[i]} {nz(tr.inter_dt_s[i] * 1e6, 2):+.2f} µs" for i in range(1, x.shape[1]))
         self.view.set_info(f"coherence {coh:.2f} · {L('trễ record→repro', 'record→repro delay')} "
                            f"{tr.delay_s[0] * 1000:.0f} ms" + (f" · {dts}" if dts else ""))
         if x.shape[1] > 1:
@@ -1623,13 +1665,19 @@ class ResponsePanel(StepPanel):
         if not pts:
             return
         names = self.s.track_names()
-        f = np.array([p[0] for p in pts])
         nch = len(pts[0][1])
         one_k = next((p for p in pts if p[0] == 1000.0), None)
+        # every response tone of the tape in frequency order; a tone not measured yet breaks the line (no
+        # straight line drawn across tones that have not been read)
+        got = {p[0]: p for p in pts}
+        freqs = sorted({sec.freq for sec in fo.prog if sec.role == "resp"} | set(got))
+        f = np.array(freqs, float)
+        nan = [float("nan")] * nch
         for i in range(min(nch, len(names))):
-            lv = np.array([p[1][i] for p in pts])
+            lv = np.array([got[x][1][i] if x in got else nan[i] for x in freqs])
+            ph = np.array([got[x][2][i] if x in got else nan[i] for x in freqs])
             ref = one_k[1][i] if (self.norm.isChecked() and one_k is not None) else self._ref_level(i, absolute=True)
-            self.view.set_track(i, names[i], f, lv - ref, np.array([p[2][i] for p in pts]), points=True)
+            self.view.set_track(i, names[i], f, lv - ref, ph, points=True)
         self._summary_from_curves()
         miss = fo.missing()
         if miss:
@@ -1667,6 +1715,18 @@ class ResponsePanel(StepPanel):
             self.summary.setText(L(f"Lệch lớn nhất {lo:g} Hz – {top * 0.8 / 1000:g} kHz: ", f"Max deviation "
                                    f"{lo:g} Hz – {top * 0.8 / 1000:g} kHz: ") + " · ".join(parts))
         self._dev = dev
+
+    def leave_by_tape(self):
+        """Follow the tape is moving on to another step: keep a complete tape response (it is not lost if the user
+        forgot to press Save)."""
+        fo = self._fo() if not self.record_step else None
+        if fo is None:
+            return
+        n_resp = sum(1 for sec in fo.prog if sec.role == "resp")
+        if n_resp and len(fo.response()) >= n_resp - 1:
+            self._save()
+            self.state.log.emit(L(f"{W.step_title(self.key)}: đã tự lưu ({len(fo.response())}/{n_resp} tone)",
+                                  f"{W.step_title(self.key)}: saved automatically ({len(fo.response())}/{n_resp} tones)"))
 
     def _save(self):
         names = self.s.track_names()
@@ -1831,7 +1891,7 @@ class BlankPanel(StepPanel):
         self.src.setText(f"{L('Nguồn', 'Source')}: {b.source} · {L('ở', 'at')} {S.speed_label(s.ips)}: "
                          f"<b>{s.overbias:.2f} dB</b> overbias @ 10 kHz "
                          f"({L('30 ips: ½; 7½ ips: ×2', '30 ips: ½; 7½ ips: ×2')}) · "
-                         f"{L('tone bias', 'bias tone')} {S.bias_test_level_db(s.ips):+.0f} dB re OL. "
+                         f"{L('tone bias', 'bias tone')} {nz(S.bias_test_level_db(s.ips), 0):+.0f} dB re OL. "
                          f"<span style='color:{theme.WARN}'>⚠ " + L("Giá trị phụ thuộc khe đầu ghi — theo manual máy / hãng băng.",
                                                                     "Depends on the record-head gap — follow the machine / "
                                                                     "tape maker.") + "</span>")
@@ -1891,10 +1951,12 @@ class BiasPanel(StepPanel):
             d = self.bt.drop(i, v)
             passed = self.bt.passed_peak(i)
             deltas.append(None if d is None or not passed else d + ob)
-            vals.append(f"{L('so với đỉnh', 're peak')} {sgn(d or 0, 2)} dB" + ("" if passed else " · " + L("chưa qua đỉnh",
-                                                                                                           "peak not passed yet")))
+            vals.append(f"{L('so với đỉnh', 're peak')} {sgn(d or 0, 2)} dB" if passed else
+                        L("↑ tăng bias — chưa qua đỉnh", "↑ more bias — no peak yet"))
             st.append(passed)
         self._last = (lv, deltas)
+        if all(st):
+            self.capture_before(deltas, "dB", f"−{ob:.2f} dB re peak")
         self.meters.set_data(names[: len(lv)], deltas, vals, S.TOL["bias"])
         self.info.setText(f"{L('Mục tiêu', 'Target')}: <b>{L('tụt', 'drop')} {ob:.2f} dB</b> {L('so với đỉnh 10 kHz', 'from the 10 kHz peak')} "
                           f"({S.speed_label(s.ips)}) · {L('thanh dương = chưa đủ bias, âm = quá bias', 'positive = more bias needed, negative = too much')}")
@@ -1964,8 +2026,9 @@ class RecHfPanel(StepPanel):
         names = self.s.track_names()
         if a and b:
             self._d = [y - x for x, y in zip(a, b)]
+            self.capture_before(self._d, "dB", "10k − 1k = 0 dB")
             self.meters.set_data(names[: len(self._d)], self._d,
-                                 [f"1 kHz {self.state.dbu(i, x):+.2f} · 10 kHz {self.state.dbu(i, y):+.2f} dBu"
+                                 [f"1 kHz {nz(self.state.dbu(i, x), 2):+.2f} · 10 kHz {nz(self.state.dbu(i, y), 2):+.2f} dBu"
                                   for i, (x, y) in enumerate(zip(a, b))], S.TOL["hf"])
         self.info.setText(L("Đang phát", "Playing") + f" <b>{self.cur:g} Hz</b> · 10 kHz − 1 kHz → 0 dB")
 
@@ -2057,7 +2120,9 @@ class PerfPanel(StepPanel):
                         self.plot.set_trace(f"t{i}", j["lv"], np.log10(np.maximum(h3[:, i], 1e-3)), track_color(i), 1.6,
                                             name=names[i])
                     self.plot.set_y_range(-2, 1.3, full=True)
-                    self.plot.y_unit = " log%"
+                    self.plot.y_unit = " %"
+                    self.plot.y_ticks = [math.log10(v) for v in (0.01, 0.03, 0.1, 0.3, 1, 3, 10, 20)]
+                    self.plot.y_fmt = _pct_log                       # the axis is log10(THD %): label it in %
                     self.plot.hlines = [(math.log10(3), theme.WARN)]
                     self.results["mol"] = "MOL (3 % THD3): " + " · ".join(
                         f"{names[i]} {('+%.1f' % m) if m is not None else '> +14'} dB re OL" for i, m in enumerate(mols))
@@ -2102,7 +2167,9 @@ class PerfPanel(StepPanel):
         txt = "<br>".join(self.results.values())
         self.res.setText(txt)
         self.state.session.extras["perf"] = {"text": " | ".join(self.results.values())}
-        self.state.session.record("perf", W.step_title("perf"), "", [], None, "", L("xem chi tiết", "see details"))
+        mol = self.state.session.extras.get("mol") or []
+        self.state.session.record("perf", W.step_title("perf"), "dB re OL" if mol else "", list(mol), None,
+                                  "MOL @ 3 % THD3" if mol else "", L("xem chi tiết", "see details"))
         self.page.update_list()
 
 
@@ -2293,10 +2360,10 @@ class ProgramPanel(StepPanel):
         else:
             out = [f"{L('Tìm thấy', 'Found')} {res.found}/{res.expected} " + L("đoạn", "segments")]
             if res.level:
-                out.append("Record level: " + " · ".join(f"{names[i]} {v:+.2f} dBu ({sgn(v - s.ol_dbu)} dB)"
+                out.append("Record level: " + " · ".join(f"{names[i]} {nz(v, 2):+.2f} dBu ({sgn(v - s.ol_dbu)} dB)"
                                                           for i, v in enumerate(res.level)))
                 self.state.session.record("rec_level", "Record level", "dB", [v - s.ol_dbu for v in res.level],
-                                          all(abs(v - s.ol_dbu) <= S.TOL["level"] for v in res.level), f"{s.ol_dbu:+.1f} dBu")
+                                          all(abs(v - s.ol_dbu) <= S.TOL["level"] for v in res.level), f"{nz(s.ol_dbu, 1):+.1f} dBu")
             if res.hf_delta:
                 out.append("HF 10k − 1k: " + " · ".join(f"{names[i]} {sgn(v)} dB" for i, v in enumerate(res.hf_delta)))
                 self.state.session.record("rec_hf", "Record HF EQ", "dB", res.hf_delta,

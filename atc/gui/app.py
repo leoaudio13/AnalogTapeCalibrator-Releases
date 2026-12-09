@@ -85,10 +85,11 @@ class MainWindow(QMainWindow):
         st = QLabel(L("Cân chỉnh máy băng cối analog từng bước · băng hiệu chuẩn NAB / CCIR · by Clarity Productions",
                       "Step-by-step analog tape machine alignment · calibration tapes NAB / CCIR · by Clarity Productions"))
         st.setObjectName("Subtitle")
+        st.setWordWrap(True)                      # long translations wrap instead of being cut off
+        st.setMinimumWidth(120)
         tv.addWidget(t)
         tv.addWidget(st)
-        hh.addLayout(tv)
-        hh.addStretch(1)
+        hh.addLayout(tv, 1)
         self.engine_lbl = QLabel()
         self.engine_lbl.setObjectName("Muted")
         hh.addWidget(self.engine_lbl)
@@ -170,18 +171,26 @@ class MainWindow(QMainWindow):
                 self.state.cfg.in_name = self.state.cfg.out_name = _audio.DEMO_DEVICE
                 self.state.start_engine()
         self._engine_label()
+        step = self.state.settings.value("ui/restart_step", "") or ""
+        if step:
+            self.state.settings.remove("ui/restart_step")
+        if self.state.restore_restart_session():
+            self.p_wizard.update_list()
+            if step in self.p_wizard.steps and step != self.p_wizard.cur:     # back on the step that was open
+                QTimer.singleShot(300, lambda: self.p_wizard._select(step))
         # open on the Wizard when a device works, otherwise on the Audio page
         self.nav.setCurrentRow(0 if self.state.engine is not None else self.stack.indexOf(self.p_audio))
         self.p_audio.populate()
         self.dock.setVisible(self.state.is_demo)
 
     def _engine_label(self):
+        from .. import audio as _audio
         eng = self.state.engine
         if eng is None:
             self.engine_lbl.setText(L("● Chưa mở soundcard", "● No audio device"))
         else:
             demo = " · DEMO" if self.state.is_demo else ""
-            self.engine_lbl.setText(f"<span style='color:#3DDC84'>●</span> {self.state.cfg.api} · {int(eng.fs / 1000)}k"
+            self.engine_lbl.setText(f"<span style='color:#3DDC84'>●</span> {_audio.shown(self.state.cfg.api)} · {int(eng.fs / 1000)}k"
                                     f"{demo}")
 
     def _change_lang(self, _i):
@@ -190,11 +199,12 @@ class MainWindow(QMainWindow):
             return
         self.state.settings.setValue("ui/lang", code)
         self.state.settings.sync()
-        msg = (L(f"Khởi động lại {APP_NAME} để chuyển sang tiếng Anh?", f"Restart {APP_NAME} to switch to English?")
-               if code == "en" else
-               L(f"Khởi động lại {APP_NAME} để chuyển sang tiếng Việt?", f"Restart {APP_NAME} to switch to Vietnamese?"))
+        name = LANGUAGES.get(code, code)
+        msg = L(f"Khởi động lại {APP_NAME} để chuyển sang {name}?", f"Restart {APP_NAME} to switch to {name}?")
         if ask(self, APP_NAME, msg):
             self._restart = True
+            self.state.save_restart_session()          # the measurements so far come back after the restart
+            self.state.settings.setValue("ui/restart_step", self.p_wizard.cur or "")
             self.close()
         else:
             QMessageBox.information(self, APP_NAME, L("Ngôn ngữ mới sẽ được dùng ở lần mở app sau.",
@@ -241,7 +251,11 @@ def setup_app(argv=None) -> QApplication:
     app.setStyle("Fusion")
     theme.apply_palette(app)
     f = QFont()
-    f.setFamilies(["SF Pro Text", "Helvetica Neue", "Segoe UI", "Arial"])
+    from .. import i18n as _i18n
+    cjk = {"zh": ["PingFang SC", "Microsoft YaHei UI", "Noto Sans CJK SC"],          # right glyph style per language
+           "ja": ["Hiragino Sans", "Yu Gothic UI", "Meiryo UI", "Noto Sans CJK JP"],
+           "ko": ["Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans CJK KR"]}.get(_i18n.LANG, [])
+    f.setFamilies(["SF Pro Text", "Helvetica Neue", "Segoe UI", "Arial"] + cjk)
     f.setPointSize(13 if sys.platform == "darwin" else 10)
     app.setFont(f)
     app.setStyleSheet(theme.qss(str(resource_path("assets"))) + theme.EXTRA_QSS)

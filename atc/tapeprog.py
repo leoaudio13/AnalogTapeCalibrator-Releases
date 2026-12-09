@@ -187,7 +187,10 @@ _CODE = {
 LISTED = set("""21F101 21F201 21T102 21T202 21T204 21T404 21J103 21J203 21J403 21J405 21L121 21L221 21L421
 31F156 31F256 31T128 31T228 31T118 31T418 31J129 31J229 31J429 31J119 31J219 31J419 31L120 31L220 31L420
 41F157 41F257 41T125 41T225 41T115 41T415 41J126 41J226 41J426 41J116 41J416 41L117 41L217 41L417
-51T122 51T222 51T322 51T112 51T212 51T412 51J123 51J223 51J423 51J113 51J413 51L114 51L414""".split())
+51T122 51T222 51T322 51T112 51T212 51T412 51J123 51J223 51J423 51J113 51J413 51L114 51L414""".split()) | {
+    # G320 (DIN) tapes in a dealer's MRL list (Canford): ½" and wider at 15 ips carry the frequency section at −10 dB
+    "21T302", "21J303", "31T328", "31J329", "41T325", "41J326", "51J323", "21T104", "21J105", "21J205", "31T218",
+    "41T215", "41J216", "51J213", "51L214"}
 _RX = re.compile(r"^\s*([2-5])1([FTJL])([1-4])(\d{2})(?:-?A)?\s*$", re.I)
 
 
@@ -222,7 +225,8 @@ def decode_mrl(part: str) -> MrlPart | None:
     if fl == "3" and eq != "IEC1":
         return None                                  # G320 (DIN fluxivity) tapes are IEC only
     base = f"{w}1{sp}{fl}{code}"
-    return MrlPart(base, _W[w], ips, eq, _FLUX[fl], -10.0 if ips <= 7.5 else 0.0, w != "2", base in LISTED)
+    sec = -10.0 if ips <= 7.5 or (fl == "3" and w != "2" and ips == 15.0) else 0.0
+    return MrlPart(base, _W[w], ips, eq, _FLUX[fl], sec, w != "2", base in LISTED)
 
 
 # --------------------------------------------------------------------------- follower

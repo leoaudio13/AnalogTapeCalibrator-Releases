@@ -504,7 +504,9 @@ d = TP.decode_mrl("31J219")
 ok(d is not None and d.width == '½"' and d.eq == "NAB" and d.fringing_comp, "MRL 31J219 (½\", fringing-compensated)")
 ok(TP.decode_mrl("21J305") is None and TP.decode_mrl("25-262") is None and TP.decode_mrl("21T221") is None,
    "non-MRL / inconsistent numbers rejected")
-ok(TP.decode_mrl("21J303") is not None and not TP.decode_mrl("21J303").listed, "pattern-built number flagged as unlisted")
+ok(TP.decode_mrl("21T402") is not None and not TP.decode_mrl("21T402").listed, "pattern-built number flagged as unlisted")
+ok(TP.decode_mrl("31J329").section_db == -10.0 and TP.decode_mrl("21J303").section_db == 0.0
+   and TP.decode_mrl("41J326").section_db == -10.0, "G320 at 15 ips: ½\" and wider −10 dB, ¼\" 0 dB (dealer list)")
 pq = TP.mrl_multifrequency('¼"', 0.0)
 ok([p.freq for p in pq][:4] == [1000, 500, 8000, 16000] and len(pq) == 18 and pq[-1].role == "ref_end"
    and [p.dur for p in pq if p.role == "resp"] == [10] * 13, "¼\" multifrequency program: 18 sections, 13 × 10 s")
@@ -666,5 +668,21 @@ def _turn(s_):
 
 t_ = _play(eng, fo, t_ + 1.0, sm.section_start(i10 + 1) - 0.1, _turn)
 ok(abs(_rel10()) < 0.2, f"pot turned while the section plays: new level taken ({_rel10():+.2f} dB)")
+
+
+# ---- languages: every catalog complete; plain text and f-string templates translate
+import subprocess as _sp
+from atc import i18n as _i18n
+_r = _sp.run([sys.executable, str(Path(__file__).resolve().parent.parent / "tools" / "i18n_check.py")], capture_output=True, text=True)
+ok(_r.returncode == 0, "all language catalogs complete and consistent")
+for _c, _want in [("de", "Version 0.6.0 ist verfügbar"), ("ja", "バージョン 0.6.0 が利用できます"), ("fr", "La version 0.6.0 est disponible")]:
+    _i18n.set_lang(_c)
+    _v = "0.6.0"
+    ok(_i18n.L(f"Có bản {_v}", f"Version {_v} is available") == _want, f"{_c}: template translated")
+_i18n.set_lang("zh")
+ok(_i18n.L("Lưu", "Save") == "保存" and _i18n.L("x", "untranslated text") == "untranslated text", "zh: lookup + English fallback")
+_i18n.set_lang("vi")
+ok(_i18n.L("Lưu", "Save") == "Lưu", "vi inline text still used")
+_i18n.set_lang("en")
 
 print(f"OK — {N} checks passed")

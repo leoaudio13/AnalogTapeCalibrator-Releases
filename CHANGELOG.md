@@ -1,5 +1,29 @@
 # AnalogTapeCalibrator — changelog
 
+## 0.6.0 (2026-12-09)
+- **Nine more languages:** 中文 (简体), 日本語, 한국어, Deutsch, Français, Italiano, Español, Polski and Nederlands,
+  alongside English and Tiếng Việt. Choose the language in the header; the app restarts in it and keeps the open
+  session. The translations are new — corrections from native speakers are welcome.
+- **Language switch keeps your work:** the open alignment session is restored after the restart.
+- **Follow the tape saves the response:** when the tape moves on from the frequency section, the measured response
+  is saved automatically (once all but at most one tone are measured).
+- **Report "Before" values** are now recorded for azimuth, bias and record HF when the step starts, so the report
+  shows the real before → after.
+- **Graphs:** unmeasured tones break the line instead of drawing a misleading straight segment; a single measured
+  point shows as a dot (azimuth phase response was empty); clean axis labels (no tiny-number artefacts); MOL axis
+  in % THD on a log scale; no "−0.00" anywhere.
+- **Record response (pink noise):** when the noise doesn't come back (wrong channel, machine not recording) the
+  app says so instead of drawing a meaningless curve. The pink noise now reaches 22 kHz, so the curve no longer
+  drops at the 20 kHz edge.
+- **Meters:** THD, H3 and phase show "—" between tones instead of random values.
+- **Generator** shows whether it is playing or stopped.
+- **Demo machine:** the panel no longer leaves a gap, and controls the chosen machine doesn't have are hidden.
+- **MRL catalog numbers:** a number the app can't read is flagged; the dealer-listed G320 tapes decode with the right
+  frequency-section level (½" and wider at 15 ips: −10 dB).
+- **Where to adjust:** the step boxes update as soon as a map is saved, imported or exported.
+- Smaller fixes: bias label no longer clipped; "time left" no longer sticks at ~0 s; the Follow-the-tape switch only
+  shows where it applies; MOL values are kept in the performance record.
+
 ## 0.5.1 (2026-12-09)
 - **Repro response:** a tone played again — e.g. after setting HF EQ on the 10 kHz tone, or after rewinding — is
   measured again instead of keeping the earlier reading, and a pot turned while a tone plays is followed. Before, the

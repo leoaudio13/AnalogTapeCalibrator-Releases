@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (QComboBox, QDoubleSpinBox, QFrame, QHBoxLayout, Q
                                QSizePolicy, QSpinBox, QVBoxLayout, QWidget)
 
 from ..i18n import L
+from ..numfmt import nz
 
 
 def resource_path(rel: str) -> Path:
@@ -227,5 +228,5 @@ def repolish(w: QWidget) -> None:
 
 def fmt(v: float, dec: int = 2) -> str:
     """Number with '.' decimals and a proper minus sign."""
-    s = f"{v:.{dec}f}"
+    s = f"{nz(v, dec):.{dec}f}"
     return s.replace("-", "−")

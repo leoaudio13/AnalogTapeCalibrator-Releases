@@ -73,6 +73,8 @@ def default_cal_tape(width: str, ips: float, eq: str, flux: str = "250") -> CalT
 EXAMPLES = [
     ("21T204", '¼"', 7.5, "NAB", "250", "multi", -10.0, False),
     ("21T104", '¼"', 7.5, "NAB", "200", "multi", -10.0, False),
+    ("21J403", '¼"', 15.0, "IEC1", "355", "multi", 0.0, False),
+    ("41J326", '1"', 15.0, "IEC1", "G320", "multi", -10.0, True),
     ("31J219", '½"', 15.0, "NAB", "250", "multi", 0.0, True),
     ("31J229", '½"', 15.0, "IEC1", "250", "multi", 0.0, True),
     ("31J329", '½"', 15.0, "IEC1", "G320", "multi", -10.0, True),

@@ -27,6 +27,16 @@ DEMO_API = "Demo (simulated tape machine)"
 DEMO_DEVICE = "Demo tape machine · 2 tracks"
 
 
+def shown(name: str) -> str:
+    """Device / API name for display: the demo names translated (the stored names stay English)."""
+    from .i18n import L
+    if name == DEMO_API:
+        return L("Demo (máy băng giả lập)", "Demo (simulated tape machine)")
+    if name == DEMO_DEVICE:
+        return L("Máy băng demo · 2 track", "Demo tape machine · 2 tracks")
+    return name
+
+
 # --------------------------------------------------------------------------- device listing
 @dataclass
 class DeviceInfo:
@@ -124,7 +134,7 @@ class NoiseSource(Source):
         super().__init__()
         from .analysis import periodic_pink
         if kind == "pink":
-            base = periodic_pink(period, fs)
+            base = periodic_pink(period, fs, f2=22000.0)   # past 20 kHz so the top of the band is still excited
         else:
             base = np.random.default_rng(3).standard_normal(period)
             base = base / np.sqrt(np.mean(base ** 2)) / np.sqrt(2)

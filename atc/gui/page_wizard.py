@@ -153,6 +153,7 @@ class WizardPage(QWidget):
             if k == "rec_resp" and self.state.setup.two_head:
                 title = L("Ghi → phát lại (level, HF, đáp tuyến, MOL)", "Record → play (level, HF, response, MOL)")
             it.setText(f"  {mark}   {title}")
+            it.setToolTip(title)
         if self.cur in self.steps:
             n = self.steps.index(self.cur)
             self.step_lbl.setText(f"{n + 1} / {len(self.steps)} · {W.step_title(self.cur)}")
@@ -241,6 +242,10 @@ class WizardPage(QWidget):
             return                      # the user just chose this step: don't pull them away on a passing section
         self.state.log.emit(L(f"Băng: {sec.label()} ({sec.role_name()}) → {W.step_title(want)}",
                               f"Tape: {sec.label()} ({sec.role_name()}) → {W.step_title(want)}"))
+        try:
+            getattr(self.panel(self.cur), "leave_by_tape", lambda: None)()
+        except Exception as e:  # noqa: BLE001
+            self.state.log.emit(f"{self.cur}: {e}")
         self._auto = True
         try:
             self._select(want)
