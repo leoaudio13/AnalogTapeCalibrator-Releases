@@ -232,12 +232,25 @@ class SectionResult:
     freqs: list[float] = field(default_factory=list)
     levels: list[list[float]] = field(default_factory=list)      # per frame, per channel (dBFS)
     phases: list[list[float]] = field(default_factory=list)
+    pend: list = field(default_factory=list)                     # recent frames away from the median (t, f, lv, ph)
+
+    KEEP = 60                                                    # newest frames kept (≈ 3 s): follows a turned pot
 
     def clear(self):
         self.t.clear()
         self.freqs.clear()
         self.levels.clear()
         self.phases.clear()
+        self.pend.clear()
+
+    def add(self, t: float, f: float, lv: list[float], ph: list[float]):
+        self.t.append(t)
+        self.freqs.append(f)
+        self.levels.append(lv)
+        self.phases.append(ph)
+        if len(self.t) > self.KEEP:
+            for a in (self.t, self.freqs, self.levels, self.phases):
+                del a[0]
 
     @property
     def n(self) -> int:
@@ -379,6 +392,7 @@ class TapeFollower:
             self.cur = cand
             self.t_start = t
             self.changes += 1
+            self.results[cand].clear()              # a new pass of this section replaces the last one
             changed = True
         self._cand, self._cand_n = None, 0
         self.active = True
@@ -396,12 +410,19 @@ class TapeFollower:
         if r.levels and len(r.levels[0]) != len(lv):
             r.clear()                                # the number of tracks changed: start this section again
         med = r.level()
+        ph = [c.phase_deg for c in m.ch]
         if med is not None and r.n >= 5 and max(abs(a - b) for a, b in zip(lv, med)) > 1.5:
-            return                                   # an edge / dropout / overlap: not this section's steady tone
-        r.t.append(t)
-        r.freqs.append(m.freq)
-        r.levels.append(lv)
-        r.phases.append([c.phase_deg for c in m.ch])
+            # an edge / dropout / overlap is left out; a new level that holds steady (a pot was turned) is taken
+            r.pend = (r.pend + [(t, m.freq, lv, ph)])[-4:]
+            if len(r.pend) < 4 or np.ptp(np.array([p[2] for p in r.pend]), axis=0).max() > 0.6:
+                return
+            pend = list(r.pend)
+            r.clear()
+            for p in pend:
+                r.add(*p)
+            return
+        r.pend.clear()
+        r.add(t, m.freq, lv, ph)
         s = self.prog[i]
         if s.role in ("ref", "ref_end") and r.n >= 5:
             self.ref_level = float(np.mean(r.level()))

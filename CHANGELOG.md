@@ -1,5 +1,11 @@
 # AnalogTapeCalibrator — changelog
 
+## 0.5.1 (2026-12-09)
+- **Repro response:** a tone played again — e.g. after setting HF EQ on the 10 kHz tone, or after rewinding — is
+  measured again instead of keeping the earlier reading, and a pot turned while a tone plays is followed. Before, the
+  curve could keep an old point (a spike at 10 kHz).
+- **Where to adjust:** a photo and markers saved in one step now show in every step right away.
+
 ## 0.5.0 (2026-12-09)
 Thank you to **Ralph Zund** (audio engineer and studio owner, Switzerland) for testing on his Studer machines and
 for the suggestions and feedback that shaped this release. Thanks also to **Roel Van Noord** for recommending the

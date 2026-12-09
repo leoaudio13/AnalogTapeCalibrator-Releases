@@ -297,7 +297,9 @@ def run(lang: str) -> int:
         am.set_marker("rep_level", 0.6, 0.4, -1)
         store_for(st).save(am, pfile)
         box = wiz.panel("rep_hf").adjbox
-        box.reload()
+        st.mapsChanged.emit()                             # what the editor sends after Save / Import
+        lvb = wiz.panel("rep_level").adjbox
+        check(lvb.view.pm is not None and lvb.view.hi == ["rep_level"], "a saved map shows in every step")
         goto("rep_hf")
         pump(0.2)
         check(box.view.isVisible() and box.view.hi == ["rep_hf"] and box.view.pm is not None, "photo with Repro HF highlighted")

@@ -611,4 +611,60 @@ except ValueError:
     ok(not (_tmp / "evil.sh").exists(), "map with a non-image / path refused")
 ok(AM.STEP_ADJ["rep_resp"] == ["rep_hf", "rep_lf"], "steps name their adjustments")
 
+
+# a replayed section is measured again, and a pot turned while a section plays is followed (not left out as an outlier)
+def _hf_run():
+    eng = TapeSimEngine(_cfg2, realtime=False)
+    sm = eng.sim
+    sm.configure(2, 15.0, 4.0, "355", "355", 0.0, False, "q_full", "3")
+    sm.program, sm.voice, sm.hum_db = pq, True, None
+    for k in ("rep_level", "rep_hf", "rep_lf"):
+        for i in range(2):
+            sm.pots[k][i] = sm.ok[k][i]
+    sm.pots["rep_az"] = [sm.ok["rep_az"][0]]
+    sm.pots["speed"] = [sm.ok["speed"][0]]
+    sm.hold, sm.tape, sm.playing, sm.t = None, "mrl", True, 0.0
+    eng.run_frames(20000)
+    return eng, sm, TP.TapeFollower(pq)
+
+
+def _play(eng, fo, t, until, at=None):
+    while eng.sim.t < until:
+        eng.run_frames(2400)
+        t += 0.05
+        if at is not None:
+            at(eng.sim)
+        fo.feed(eng.read_latest(8192).astype(float), FS, t, 0, eng.read_latest(fo.block_n(FS)).astype(float))
+    return t
+
+
+eng, sm, fo = _hf_run()
+i10 = next(i for i, s_ in enumerate(pq) if s_.role == "resp" and s_.freq == 10000)
+i1k = next(i for i, s_ in enumerate(pq) if s_.role == "resp" and s_.freq == 1000)
+sm.pots["rep_hf"][0] = sm.ok["rep_hf"][0] + 20
+t_ = _play(eng, fo, 0.0, sm.section_start(i10 + 1) + 0.5)
+
+
+def _rel10():
+    return fo.results[i10].level()[0] - fo.results[i1k].level()[0]
+
+
+bad = _rel10()
+sm.pots["rep_hf"][0] = sm.ok["rep_hf"][0]
+sm.t = sm.section_start(i10) - 0.4                                  # rewind to just before the 10 kHz tone
+t_ = _play(eng, fo, t_ + 1.0, sm.section_start(i10 + 1) + 0.5)
+ok(abs(bad) > 1.0 and abs(_rel10()) < 0.2, f"replayed section measured again ({bad:+.2f} → {_rel10():+.2f} dB)")
+sm.pots["rep_hf"][0] = sm.ok["rep_hf"][0] + 20
+sm.t = sm.section_start(i10) - 0.4
+mid = sm.section_start(i10) + 0.4 * (sm.section_start(i10 + 1) - sm.section_start(i10))
+
+
+def _turn(s_):
+    if s_.t >= mid:
+        s_.pots["rep_hf"][0] = s_.ok["rep_hf"][0]
+
+
+t_ = _play(eng, fo, t_ + 1.0, sm.section_start(i10 + 1) - 0.1, _turn)
+ok(abs(_rel10()) < 0.2, f"pot turned while the section plays: new level taken ({_rel10():+.2f} dB)")
+
 print(f"OK — {N} checks passed")

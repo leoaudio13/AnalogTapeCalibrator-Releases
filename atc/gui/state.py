@@ -32,6 +32,7 @@ class AppState(QObject):
     frame = Signal(object)           # analysis.ToneFrame of the mapped tracks, ~10×/s
     sessionChanged = Signal()
     tapeSection = Signal(int)        # the calibration-tape section now playing changed (index in the tape program)
+    mapsChanged = Signal()           # an adjustment map (photo + markers) was saved, imported or exported
 
     BLOCK = 16384          # long window: only used for tones below ~150 Hz (frequency resolution)
     FAST_S = 0.17          # analysis window for everything else (≈ 8192 samples at 48 kHz)

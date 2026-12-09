@@ -165,6 +165,7 @@ class AdjMapBox(QWidget):
         h.addStretch(1)
         v.addLayout(h)
         self.state.setupChanged.connect(self.reload)
+        self.state.mapsChanged.connect(self.reload)       # a map saved from any step shows in every step
         self._key = None
         self.reload()
 
@@ -354,6 +355,7 @@ class AdjMapDialog(QDialog):
         except (OSError, ValueError) as e:
             info(self, "AnalogTapeCalibrator", str(e))
             return
+        self.state.mapsChanged.emit()
         self.state.log.emit(L(f"Đã lưu vị trí chỉnh cho {self.map.machine_name} ({len(self.map.markers)} điểm)",
                               f"Adjustment map saved for {self.map.machine_name} ({len(self.map.markers)} markers)"))
         self.accept()
@@ -364,6 +366,7 @@ class AdjMapDialog(QDialog):
             return
         self.store.save(self.map, self._new_image)
         self._new_image = None
+        self.state.mapsChanged.emit()
         fn, _ = QFileDialog.getSaveFileName(self, L("Xuất map", "Export map"),
                                             f"{AM._safe(self.map.machine_key)}.atcmap", "AnalogTapeCalibrator map (*.atcmap)")
         if fn:
@@ -383,3 +386,4 @@ class AdjMapDialog(QDialog):
         self._new_image = None
         self._fill_list()
         self.view.set_map(m, QPixmap(str(self.store.image_path(m))))
+        self.state.mapsChanged.emit()
