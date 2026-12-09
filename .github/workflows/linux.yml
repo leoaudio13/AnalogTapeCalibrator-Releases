@@ -1,15 +1,13 @@
 # Linux packages for AnalogTapeCalibrator — Clarity Productions, Engineered for Clarity.
 # Every push / pull request: core + GUI tests (demo tape machine, no audio hardware) and a test build.
-# Every published release: builds x86_64 + aarch64 from the release tag and attaches
-#   AnalogTapeCalibrator-X.Y.Z-Linux-<arch>.tar.gz to the release, with their checksums added to SHA256SUMS.txt.
+# Linux packages are no longer attached to releases (releases are macOS + Windows only).
+# A manual run (workflow_dispatch with a tag) can still build and attach them if ever needed.
 # Built on Ubuntu 22.04 (glibc 2.35) so the packages also run on older distributions.
 name: Linux build
 on:
   push:
     branches: [main]
   pull_request:
-  release:
-    types: [published]
   workflow_dispatch:
     inputs:
       tag:
