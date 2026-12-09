@@ -710,7 +710,10 @@ import atc.audio as _au
 
 
 class _FakeStream:
+    last_latency = None
+
     def __init__(self, samplerate=0, extra_settings=None, **kw):
+        _FakeStream.last_latency = kw.get("latency")
         if abs(samplerate - 48000) > 1 and extra_settings is not None:
             raise RuntimeError("PortAudio: Invalid sample rate")       # device locked at 48 kHz
         self.latency = 0.01
@@ -738,6 +741,7 @@ try:
     _e = _au.PortAudioEngine(_au.AudioConfig(api="Core Audio", in_name="USB Interface", out_name="USB Interface", fs=0))
     _e.start()
     ok(_e.fs == 48000 and _e.device_fs == 48000, f"interface rate: opens at the device's 48 kHz ({_e.fs})")
+    ok(_FakeStream.last_latency == 0.012, f"Core Audio: short latency requested ({_FakeStream.last_latency}; 'high' gave 134 ms)")
     _e.stop()
     _e = _au.PortAudioEngine(_au.AudioConfig(api="Core Audio", in_name="USB Interface", out_name="USB Interface", fs=96000))
     try:

@@ -313,6 +313,9 @@ class EngineBase:
     def latency_s(self) -> float:
         return 0.0
 
+    def latency_io(self) -> tuple[float, float]:
+        return 0.0, 0.0
+
     def start(self):  # pragma: no cover
         raise NotImplementedError
 
@@ -322,6 +325,17 @@ class EngineBase:
 
 # --------------------------------------------------------------------------- PortAudio engine
 RESAMPLING_APIS = ("MME", "Windows DirectSound")      # the OS converts to the device's own rate without telling
+
+
+def stream_latency(api: str, blocksize: int):
+    """Suggested latency per direction. Measured on a Flex 10 (Core Audio, 96 kHz) with the interpreter kept busy:
+    no dropouts down to 'low' (26 ms round trip); 'high' gave 134 ms. 12 ms keeps a margin for slower machines.
+    The OS-mixed Windows APIs and ALSA get 30 ms. A buffer size chosen on the Audio page: as low as it allows."""
+    if blocksize:
+        return "low"
+    if api in ("Core Audio", "ASIO", "JACK Audio Connection Kit"):
+        return 0.012
+    return 0.03
 
 
 def rescan():
@@ -402,7 +416,7 @@ class PortAudioEngine(EngineBase):
                 self._write_in(indata)
                 outdata[:] = self._render_out(frames)
             s = sd.Stream(device=(di.index, do.index), samplerate=self.fs, blocksize=bs, dtype="float32",
-                          channels=(n_in, n_out), latency="high", callback=cb,
+                          channels=(n_in, n_out), latency=stream_latency(self.cfg.api, bs), callback=cb,
                           extra_settings=(extra, extra) if extra is not None else None)
             self.streams = [s]
         else:
@@ -419,10 +433,11 @@ class PortAudioEngine(EngineBase):
                     self.xruns += 1
                 outdata[:] = self._render_out(frames)
             si = sd.InputStream(device=di.index, samplerate=self.fs, blocksize=bs, dtype="float32", channels=n_in,
-                                latency="high", callback=cbi, extra_settings=extra)
+                                latency=stream_latency(self.cfg.api, bs), callback=cbi, extra_settings=extra)
             self.streams = [si]
             so = sd.OutputStream(device=do.index, samplerate=self.fs, blocksize=bs, dtype="float32",
-                                 channels=n_out, latency="high", callback=cbo, extra_settings=extra)
+                                 channels=n_out, latency=stream_latency(self.cfg.api, bs), callback=cbo,
+                                 extra_settings=extra)
             self.streams = [si, so]
         for s in self.streams:
             s.start()
@@ -438,14 +453,19 @@ class PortAudioEngine(EngineBase):
         self.running = False
 
     def latency_s(self) -> float:
+        return sum(self.latency_io())
+
+    def latency_io(self) -> tuple[float, float]:
+        """(input, output) latency in seconds as PortAudio reports it."""
         try:
-            lat = 0.0
-            for s in self.streams:
-                v = s.latency
-                lat += sum(v) if isinstance(v, (tuple, list)) else v
-            return lat
+            if len(self.streams) == 1:
+                v = self.streams[0].latency
+                return (float(v[0]), float(v[1])) if isinstance(v, (tuple, list)) else (float(v), 0.0)
+            if len(self.streams) == 2:
+                return float(self.streams[0].latency), float(self.streams[1].latency)
         except Exception:  # noqa: BLE001
-            return 0.0
+            pass
+        return 0.0, 0.0
 
 
 

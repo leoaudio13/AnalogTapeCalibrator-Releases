@@ -501,7 +501,8 @@ class AudioPage(QWidget):
                 rate += " · " + L(f"thiết bị chạy {eng.device_fs / 1000:g} kHz (hệ điều hành chuyển đổi)",
                                   f"device runs at {eng.device_fs / 1000:g} kHz (converted by the OS)")
             self.status.setText(f"<b>{audio.shown(cfg.api)}</b><br>{audio.shown(cfg.in_name)} → {audio.shown(cfg.out_name)}<br>{rate} · "
-                                f"{eng.n_in} in / {eng.n_out} out · {L('độ trễ', 'latency')} {eng.latency_s() * 1000:.0f} ms")
+                                f"{eng.n_in} in / {eng.n_out} out · {L('độ trễ', 'latency')} in {eng.latency_io()[0] * 1000:.0f} ms + "
+                                f"out {eng.latency_io()[1] * 1000:.0f} ms")
 
     def _meters(self):
         eng = self.state.engine

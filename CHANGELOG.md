@@ -1,5 +1,12 @@
 # AnalogTapeCalibrator — changelog
 
+## 0.7.1 (2026-12-09)
+- **Lower audio latency:** the interface was opened with PortAudio's "high" latency profile — 134 ms in + out on a
+  Flex 10 at 96 kHz with Core Audio. It now asks for 12 ms per direction on Core Audio, ASIO and JACK (33 ms in + out on the
+  same interface, no dropouts with the app busy) and 30 ms on the Windows system drivers and ALSA. Meters react to a
+  pot sooner. A buffer size chosen on the Audio page now runs as low as it allows.
+- The Audio page shows input and output latency separately.
+
 ## 0.7.0 (2026-12-09)
 - **Display settings** (new Display page): dark or light theme, each also in high contrast; your own text and
   background colours; text size 100–200 %. A preview shows the result and the text / background contrast
